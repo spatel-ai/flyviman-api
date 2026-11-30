@@ -1,3 +1,4 @@
+import type { Redis } from 'ioredis';
 import { describe, expect, it, vi } from 'vitest';
 import { Role } from '../../generated/prisma/enums.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
@@ -12,6 +13,7 @@ import type { UsersService } from '../users/users.service.js';
 import {
   type AdminOperatorInput,
   identifierKey,
+  MAX_ADMIN_INVITES_PER_HOUR,
   OperatorsService,
 } from './operators.service.js';
 
@@ -83,6 +85,15 @@ function setup({
       return Promise.resolve();
     }),
   };
+  // Just enough of Redis for the hourly invitation count.
+  const counts = new Map<string, number>();
+  const redis = {
+    incr: vi.fn((key: string) => {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return Promise.resolve(counts.get(key));
+    }),
+    expire: vi.fn().mockResolvedValue(1),
+  };
   const service = new OperatorsService(
     prisma as unknown as PrismaService,
     users as unknown as UsersService,
@@ -92,8 +103,19 @@ function setup({
     notifications as unknown as NotificationsService,
     audit as unknown as AuditService,
     tokens as unknown as AccountTokensService,
+    redis as unknown as Redis,
   );
-  return { service, tx, users, consents, audit, tokens, notifications, log };
+  return {
+    service,
+    tx,
+    users,
+    consents,
+    audit,
+    tokens,
+    notifications,
+    log,
+    redis,
+  };
 }
 
 describe('identifierKey', () => {
@@ -274,6 +296,32 @@ describe('OperatorsService.resendInvite', () => {
     ).rejects.toMatchObject({ code: 'OPERATOR_INVITE_NOT_PENDING' });
     expect(audit.record).not.toHaveBeenCalled();
     expect(tokens.issue).not.toHaveBeenCalled();
+  });
+
+  it(`refuses beyond ${MAX_ADMIN_INVITES_PER_HOUR} emails an hour for one operator, the first included, before changing anything`, async () => {
+    const { service, redis, audit, tokens, tx } = setup({
+      pending: { userId: 'user-1', user: { email: 'meera@coastalrotors.in' } },
+    });
+    await service.createByAdmin(OPS, INPUT, CLAIM);
+    for (let i = 1; i < MAX_ADMIN_INVITES_PER_HOUR; i += 1) {
+      await service.resendInvite(OPS, 'operator-1', CLAIM);
+    }
+    expect(tokens.issue).toHaveBeenCalledTimes(MAX_ADMIN_INVITES_PER_HOUR);
+    audit.record.mockClear();
+    tx.idempotencyKey.updateMany.mockClear();
+
+    await expect(
+      service.resendInvite(OPS, 'operator-1', CLAIM),
+    ).rejects.toMatchObject({ code: 'RATE_LIMITED', status: 429 });
+    expect(tokens.issue).toHaveBeenCalledTimes(MAX_ADMIN_INVITES_PER_HOUR);
+    expect(audit.record).not.toHaveBeenCalled();
+    expect(tx.idempotencyKey.updateMany).not.toHaveBeenCalled();
+    // One count per operator, kept for the hour.
+    const keys = new Set(redis.incr.mock.calls.map(([key]) => key));
+    expect([...keys]).toEqual([
+      expect.stringMatching(/^operator-admin-invites:operator-1:\d+$/),
+    ]);
+    expect(redis.expire).toHaveBeenCalledWith([...keys][0], 3600);
   });
 
   it('answers 404 for an unknown operator', async () => {

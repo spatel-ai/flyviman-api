@@ -1,4 +1,11 @@
-import { HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
+import type { Redis } from 'ioredis';
 import { Paginated } from '../../common/dto/paginated.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import {
@@ -15,6 +22,7 @@ import {
   UserStatus,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { REDIS } from '../../redis/redis.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import {
@@ -56,6 +64,7 @@ import {
 import type { ExpiryCandidate } from '../compliance/expiry.js';
 import type { DashboardSettlementsDto } from './dto/operator-dashboard.dto.js';
 import { nextOperatorStatus, OperatorAction } from './operator-transitions.js';
+import { countInvitation } from './invite-limit.js';
 
 export type OperatorRecord = Prisma.OperatorGetPayload<object>;
 export type OperatorDocumentRecord =
@@ -128,6 +137,12 @@ function notApproved(): AppException {
     HttpStatus.CONFLICT,
   );
 }
+
+/**
+ * Administrator invitation emails one operator added by Flyviman may be sent
+ * in an hour, the first included (CR-3 F2, like D-068 for staff).
+ */
+export const MAX_ADMIN_INVITES_PER_HOUR = 5;
 
 /** What staff enter to add an operator (`CreateOperatorDto`). */
 export interface AdminOperatorInput {
@@ -207,6 +222,7 @@ export class OperatorsService implements OnModuleInit {
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly tokens: AccountTokensService,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   onModuleInit(): void {
@@ -364,6 +380,8 @@ export class OperatorsService implements OnModuleInit {
       }),
     );
     if (!created) throw emailInUse();
+    // The first email of a new operator: counted, never over the cap.
+    await this.countAdminInvitation(created.operator.id);
     await this.inviteAdministrator(created.operator, created.userId, email);
     return created.operator;
   }
@@ -371,13 +389,16 @@ export class OperatorsService implements OnModuleInit {
   /**
    * Sends the administrator's invitation again with a new link, which
    * cancels the one sent before. Only while an administrator invited by
-   * Flyviman has not accepted (409 `OPERATOR_INVITE_NOT_PENDING`).
+   * Flyviman has not accepted (409 `OPERATOR_INVITE_NOT_PENDING`), and at
+   * most MAX_ADMIN_INVITES_PER_HOUR emails an hour (429 `RATE_LIMITED`).
    */
   async resendInvite(
     actor: AuthUser,
     operatorId: string,
     claim: IdempotencyClaim,
   ): Promise<OperatorRecord> {
+    // Counted first, as staff invitations are: a refusal changes nothing.
+    await this.countAdminInvitation(operatorId);
     const pending = await this.prisma.$transaction(async (tx) => {
       const operator = await tx.operator.findUnique({
         where: { id: operatorId },
@@ -414,6 +435,15 @@ export class OperatorsService implements OnModuleInit {
       pending.email,
     );
     return pending.operator;
+  }
+
+  /** At most MAX_ADMIN_INVITES_PER_HOUR invitation emails per operator. */
+  private countAdminInvitation(operatorId: string): Promise<void> {
+    return countInvitation(
+      this.redis,
+      `operator-admin-invites:${operatorId}`,
+      MAX_ADMIN_INVITES_PER_HOUR,
+    );
   }
 
   /** Whether an administrator invited by Flyviman has yet to accept. */

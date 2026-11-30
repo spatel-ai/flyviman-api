@@ -1,4 +1,6 @@
+import { HttpStatus } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
+import { AppException } from '../../common/errors/app.exception.js';
 import { Role, UserStatus } from '../../generated/prisma/enums.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuditService } from '../audit/audit.service.js';
@@ -48,6 +50,7 @@ function setup({
   };
   const consents = {
     hasAccepted: vi.fn().mockResolvedValue(acceptedTerms),
+    assertRegistrationPoliciesPublished: vi.fn().mockResolvedValue(undefined),
     recordRegistration: vi.fn(),
   };
   const transaction = vi.fn((run: (db: unknown) => unknown) => run(tx));
@@ -92,6 +95,27 @@ describe('RegistrationService.resetPassword: an operator administrator added by 
     expect(consents.recordRegistration).toHaveBeenCalledWith('user-1', tx);
   });
 
+  it('refuses while a policy is not published and keeps the link, which works once it is', async () => {
+    const { service, accountTokens, consents, transaction } = setup();
+    consents.assertRegistrationPoliciesPublished.mockRejectedValueOnce(
+      new AppException(
+        'VALIDATION_ERROR',
+        'This policy is not published yet.',
+        HttpStatus.BAD_REQUEST,
+      ),
+    );
+    await expect(
+      service.resetPassword('token', PASSWORD, true),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(accountTokens.consume).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+
+    // Published now: the same link goes through.
+    await service.resetPassword('token', PASSWORD, true);
+    expect(accountTokens.consume).toHaveBeenCalledWith('token');
+    expect(consents.recordRegistration).toHaveBeenCalledWith('user-1', {});
+  });
+
   it('records nothing again for an administrator who has already accepted the terms', async () => {
     const { service, consents } = setup({ acceptedTerms: true });
     await service.resetPassword('token', PASSWORD);
@@ -126,6 +150,7 @@ describe('RegistrationService.resetPassword: other links', () => {
     await service.resetPassword('token', PASSWORD);
     expect(accountTokens.consume).toHaveBeenCalled();
     expect(consents.hasAccepted).not.toHaveBeenCalled();
+    expect(consents.assertRegistrationPoliciesPublished).not.toHaveBeenCalled();
     expect(consents.recordRegistration).not.toHaveBeenCalled();
   });
 

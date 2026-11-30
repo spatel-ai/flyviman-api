@@ -205,9 +205,10 @@ export class RegistrationService implements OnModuleInit {
    * happens without its audit record.
    *
    * An operator administrator added by Flyviman has accepted nothing yet:
-   * their invitation needs `acceptTerms`, refused without it before the link
-   * is used, so the link keeps working. The consents are then recorded for
-   * them, from their own request, with the password.
+   * their invitation needs `acceptTerms` and both policies published, each
+   * refused before the link is used, so the link keeps working. The
+   * consents are then recorded for them, from their own request, with the
+   * password.
    */
   async resetPassword(
     token: string,
@@ -236,13 +237,18 @@ export class RegistrationService implements OnModuleInit {
       peeked.purpose === 'invitation' &&
       user.role === Role.OPERATOR_ADMIN &&
       !(await this.consents.hasAccepted(user.id, ConsentType.TERMS));
-    if (needsTerms && !acceptTerms) {
-      throw new AppException(
-        'VALIDATION_ERROR',
-        'Accept the terms and the privacy policy to continue.',
-        HttpStatus.BAD_REQUEST,
-        [{ field: 'acceptTerms', issue: 'must be true' }],
-      );
+    if (needsTerms) {
+      if (!acceptTerms) {
+        throw new AppException(
+          'VALIDATION_ERROR',
+          'Accept the terms and the privacy policy to continue.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'acceptTerms', issue: 'must be true' }],
+        );
+      }
+      // Before the link is used, so a policy not yet published cannot
+      // cost the invitee their link.
+      await this.consents.assertRegistrationPoliciesPublished();
     }
 
     // The link is used here, once: of two requests with it, one gets on.

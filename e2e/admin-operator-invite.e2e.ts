@@ -417,6 +417,31 @@ test.describe('POST /admin/operators/:id/resend-invite', () => {
     await invitee.dispose();
   });
 
+  test('sends at most five invitation emails an hour per operator, the first included', async ({
+    request,
+  }) => {
+    await signIn(request, 'ops');
+    const hour = () => Math.floor(Date.now() / 3_600_000);
+    const started = hour();
+    const { id, body } = await invited(request);
+    for (let i = 1; i < 5; i += 1) {
+      expect((await resend(request, id)).status()).toBe(200);
+    }
+    const over = await resend(request, id);
+    // The count is per clock hour: a run across the hour proves nothing.
+    test.skip(hour() !== started, 'the hourly count rolled over mid-test');
+    expect(over.status()).toBe(429);
+    expect(errorOf(await over.json()).code).toBe('RATE_LIMITED');
+    expect(await outbox(request, body.email)).toHaveLength(5);
+    expect(
+      await withPrisma((prisma) =>
+        prisma.auditLog.count({
+          where: { entityId: id, action: 'operator.reinvite' },
+        }),
+      ),
+    ).toBe(4);
+  });
+
   test('answers 404 for an unknown operator and 409 for one that signed itself up', async ({
     request,
   }) => {
