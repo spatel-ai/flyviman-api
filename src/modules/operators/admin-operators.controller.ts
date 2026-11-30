@@ -10,17 +10,25 @@ import {
 } from '@nestjs/common';
 import {
   ApiCookieAuth,
+  ApiCreatedResponse,
+  ApiHeader,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
 import { Paginated } from '../../common/dto/paginated.js';
+import {
+  Idempotent,
+  IdempotencyClaimParam,
+} from '../../common/idempotency/idempotency.interceptor.js';
+import type { IdempotencyClaim } from '../../common/idempotency/idempotency.store.js';
 import { Role } from '../../generated/prisma/enums.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import { CurrentUser, Roles } from '../auth/auth.decorators.js';
 import {
   AdminOperatorDetailDto,
   AdminOperatorSummaryDto,
+  CreateOperatorDto,
   ListOperatorsDto,
   OperatorDocumentResponseDto,
   ReasonDto,
@@ -57,6 +65,55 @@ export class AdminOperatorsController {
       result.pageSize,
       result.total,
     );
+  }
+
+  @Post('operators')
+  @Roles(Role.OPS, Role.SUPER_ADMIN)
+  @Idempotent()
+  @ApiOperation({
+    summary: 'Add an operator and invite its administrator',
+    description:
+      'Creates the operator in `DRAFT`, its administrator (`OPERATOR_ADMIN`, `PENDING_VERIFICATION`, no password) and the membership in one transaction, audited as `operator.create_by_admin` with the caller as actor, then emails the administrator a single-use link valid 72 hours (`/reset-password?token=…&terms=1`). Accepting it sets the password and records the terms and privacy consents for the administrator (`POST /auth/password/reset` with `acceptTerms: true`). The administrator then completes the profile and documents, and the operator is reviewed as after a self-registration. 409 `USER_ALREADY_EXISTS` when the email has an account (with `details` `operatorId` when that account belongs to an operator); 409 `OPERATOR_ALREADY_EXISTS` when another operator has the GSTIN or permit number, compared ignoring case, spaces and punctuation (`details`: the field, and `operatorId`). A repeat with the same `Idempotency-Key` and body returns the first answer.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'A UUID, new for each operator added and reused on retry.',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiCreatedResponse({ type: AdminOperatorDetailDto })
+  async create(
+    @CurrentUser() actor: AuthUser,
+    @Body() body: CreateOperatorDto,
+    @IdempotencyClaimParam() claim: IdempotencyClaim,
+  ): Promise<AdminOperatorDetailDto> {
+    return this.detailDto(
+      await this.operators.createByAdmin(actor, body, claim),
+    );
+  }
+
+  @Post('operators/:id/resend-invite')
+  @Roles(Role.OPS, Role.SUPER_ADMIN)
+  @Idempotent()
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "Send the administrator's invitation again",
+    description:
+      'A new link, valid 72 hours; the one sent before stops working. Only while `invitePending` (409 `OPERATOR_INVITE_NOT_PENDING` once the administrator has accepted, or their account is suspended). Audited as `operator.reinvite`. A repeat with the same `Idempotency-Key` returns the first answer and sends nothing.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'A UUID, new for each resend and reused on retry.',
+    schema: { type: 'string', format: 'uuid' },
+  })
+  @ApiOkResponse({ type: AdminOperatorDetailDto })
+  async resendInvite(
+    @CurrentUser() actor: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @IdempotencyClaimParam() claim: IdempotencyClaim,
+  ): Promise<AdminOperatorDetailDto> {
+    return this.detailDto(await this.operators.resendInvite(actor, id, claim));
   }
 
   @Get('operators/:id')
@@ -165,13 +222,15 @@ export class AdminOperatorsController {
   private async detailDto(
     operator: OperatorRecord,
   ): Promise<AdminOperatorDetailDto> {
-    const [missing, documents] = await Promise.all([
+    const [missing, documents, invitePending] = await Promise.all([
       this.operators.missing(operator),
       this.operators.listDocuments(operator.id),
+      this.operators.invitePending(operator.id),
     ]);
     return Object.assign(toProfileDto(operator, missing), {
       reviewedById: operator.reviewedById,
       createdAt: operator.createdAt.toISOString(),
+      invitePending,
       documents: documents.map(toDocumentDto),
     });
   }

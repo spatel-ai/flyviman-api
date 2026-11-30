@@ -28,6 +28,7 @@ import {
 } from '../../../generated/prisma/enums.js';
 import { PASSWORD_MIN_LENGTH } from '../../../common/crypto/password.js';
 import { E164, IsDateOnly } from '../../../common/validation/formats.js';
+import { IsPlainText } from '../../../common/validation/text.js';
 import { OperatorAccessDto } from './operator-staff.dto.js';
 
 /** GSTIN: state code, PAN, entity number, 'Z', check character. No checksum. */
@@ -35,6 +36,12 @@ const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 const present = (_object: unknown, value: unknown) =>
   value !== null && value !== undefined;
+
+/** Trims a string before it is checked; other values fail their own check. */
+const Trimmed = () =>
+  Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  );
 
 /** Categories an operator can offer. Scheduled airlines come from suppliers. */
 export const OPERATOR_CATEGORIES = [
@@ -113,6 +120,82 @@ export class RegisterOperatorDto {
   @ApiProperty({ description: 'Must be true.' })
   @Equals(true, { message: 'acceptTerms must be true' })
   acceptTerms: boolean;
+}
+
+/**
+ * `POST /admin/operators`: an operator added by Flyviman staff. The
+ * organisation starts in DRAFT and its administrator is invited by email;
+ * the administrator completes the profile and documents as after a
+ * self-registration.
+ */
+export class CreateOperatorDto {
+  @ApiProperty({ example: 'Coastal Rotors Private Limited' })
+  @Trimmed()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(200)
+  @IsPlainText()
+  legalName: string;
+
+  @ApiPropertyOptional({ example: 'Coastal Rotors' })
+  @IsOptional()
+  @Trimmed()
+  @IsString()
+  @MaxLength(200)
+  @IsPlainText()
+  tradingName?: string;
+
+  @ApiPropertyOptional({
+    description: 'Operator permit number.',
+    example: 'NSOP/2019/041',
+  })
+  @IsOptional()
+  @Trimmed()
+  @IsString()
+  @MaxLength(50)
+  @IsPlainText()
+  registrationNumber?: string;
+
+  @ApiPropertyOptional({ description: 'GSTIN.', example: '32ABCDE1234F1Z5' })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @IsString()
+  @Matches(GSTIN, {
+    message: 'Enter a valid 15-character GSTIN, for example 27AAPFU0939F1ZV.',
+  })
+  taxNumber?: string;
+
+  @ApiPropertyOptional({
+    description: 'The company phone.',
+    example: '+914842001234',
+  })
+  @IsOptional()
+  @Matches(E164, {
+    message:
+      'contactPhone must be in international format, for example +919876543210',
+  })
+  contactPhone?: string;
+
+  @ApiProperty({
+    description: "The administrator's name.",
+    example: 'Meera Nair',
+  })
+  @Trimmed()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(200)
+  @IsPlainText()
+  contactName: string;
+
+  @ApiProperty({
+    description:
+      "The administrator's email: the invitation goes there, and it becomes their sign-in.",
+  })
+  @IsEmail()
+  @MaxLength(254)
+  email: string;
 }
 
 export class UpdateOperatorProfileDto {
@@ -374,6 +457,12 @@ export class AdminOperatorDetailDto extends OperatorProfileResponseDto {
 
   @ApiProperty({ format: 'date-time' })
   createdAt: string;
+
+  @ApiProperty({
+    description:
+      'An administrator was invited by Flyviman (`POST /admin/operators`) and has not accepted yet. The invitation can be sent again with `POST /admin/operators/:id/resend-invite`.',
+  })
+  invitePending: boolean;
 
   @ApiProperty({ type: [OperatorDocumentResponseDto] })
   documents: OperatorDocumentResponseDto[];

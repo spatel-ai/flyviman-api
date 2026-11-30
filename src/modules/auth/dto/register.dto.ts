@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   Equals,
+  IsBoolean,
   IsEmail,
   IsOptional,
   IsString,
@@ -132,4 +133,12 @@ export class ResetPasswordDto {
   @MinLength(PASSWORD_MIN_LENGTH)
   @MaxLength(200)
   password: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The terms and the privacy policy are accepted. Required (true) to accept the invitation of an operator administrator added by Flyviman, whose link carries `terms=1`; ignored otherwise.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  acceptTerms?: boolean;
 }

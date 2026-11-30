@@ -54,6 +54,15 @@ describe('AccountTokensService', () => {
     expect(await tokens.consume(token)).toBeNull();
   });
 
+  it('peeks at a token without using it', async () => {
+    const tokens = new AccountTokensService(fakeRedis());
+    const token = await tokens.issue('user-1', 'invitation');
+    const record = { userId: 'user-1', purpose: 'invitation' };
+    expect(await tokens.peek(token)).toEqual(record);
+    expect(await tokens.consume(token)).toEqual(record);
+    expect(await tokens.peek(token)).toBeNull();
+  });
+
   it('cancels the previous link when a new one is issued', async () => {
     const tokens = new AccountTokensService(fakeRedis());
     const first = await tokens.issue('user-1', 'invitation');

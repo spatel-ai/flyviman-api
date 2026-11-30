@@ -61,6 +61,15 @@ export class ConsentsService {
     });
   }
 
+  /** Whether the user has ever accepted a consent of this type. */
+  async hasAccepted(userId: string, type: ConsentType): Promise<boolean> {
+    const found = await this.prisma.consent.findFirst({
+      where: { userId, type },
+      select: { id: true },
+    });
+    return found !== null;
+  }
+
   /** Terms and privacy together, as accepted at registration. */
   async recordRegistration(
     userId: string,

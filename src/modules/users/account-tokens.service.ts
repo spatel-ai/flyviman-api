@@ -55,6 +55,15 @@ export class AccountTokensService {
     else await this.redis.del(pointer);
   }
 
+  /**
+   * What the token stands for, leaving it usable, or `null`. For a refusal
+   * that must not cost the person their link; `consume` still decides.
+   */
+  async peek(token: string): Promise<AccountToken | null> {
+    const stored = await this.redis.get(this.key(token));
+    return stored ? (JSON.parse(stored) as AccountToken) : null;
+  }
+
   /** Returns what the token stood for and destroys it, or `null`. */
   async consume(token: string): Promise<AccountToken | null> {
     const stored = await this.redis.getdel(this.key(token));

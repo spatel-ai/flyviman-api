@@ -24,6 +24,10 @@ import {
 import { assertDocumentDates } from '../../common/document-dates.js';
 import { uniqueOrNull } from '../../common/errors/unique.js';
 import {
+  IdempotencyClaim,
+  markIdempotencyCommitted,
+} from '../../common/idempotency/idempotency.store.js';
+import {
   PendingRegistration,
   VerificationSent,
   VerificationService,
@@ -32,7 +36,12 @@ import { DocumentsService } from '../documents/documents.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { ConsentsService } from '../users/consents.service.js';
 import {
+  ACCOUNT_TOKEN_TTL_SECONDS,
+  AccountTokensService,
+} from '../users/account-tokens.service.js';
+import {
   Identifier,
+  normaliseEmail,
   UserAccount,
   UsersService,
 } from '../users/users.service.js';
@@ -120,6 +129,62 @@ function notApproved(): AppException {
   );
 }
 
+/** What staff enter to add an operator (`CreateOperatorDto`). */
+export interface AdminOperatorInput {
+  legalName: string;
+  tradingName?: string;
+  registrationNumber?: string;
+  taxNumber?: string;
+  contactPhone?: string;
+  contactName: string;
+  email: string;
+}
+
+/** An administrator invited by Flyviman who has not accepted yet. */
+const PENDING_ADMINISTRATOR = {
+  role: Role.OPERATOR_ADMIN,
+  status: UserStatus.PENDING_VERIFICATION,
+};
+
+/**
+ * A GSTIN or permit number as compared for duplicates: letters and digits
+ * only, upper case; `null` when nothing is left. The SQL in
+ * `assertNotRegistered` normalises stored values the same way.
+ */
+export function identifierKey(value: string | undefined): string | null {
+  const key = (value ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return key || null;
+}
+
+function emailInUse(operatorId?: string): AppException {
+  return new AppException(
+    'USER_ALREADY_EXISTS',
+    'An account with this email already exists.',
+    HttpStatus.CONFLICT,
+    [
+      { field: 'email', issue: 'is already in use' },
+      ...(operatorId ? [{ field: 'operatorId', issue: operatorId }] : []),
+    ],
+  );
+}
+
+function operatorRegistered(
+  field: 'taxNumber' | 'registrationNumber',
+  operatorId: string,
+): AppException {
+  return new AppException(
+    'OPERATOR_ALREADY_EXISTS',
+    field === 'taxNumber'
+      ? 'An operator with this GSTIN is already registered.'
+      : 'An operator with this permit number is already registered.',
+    HttpStatus.CONFLICT,
+    [
+      { field, issue: 'is already registered' },
+      { field: 'operatorId', issue: operatorId },
+    ],
+  );
+}
+
 function notFound(what = 'Operator'): AppException {
   return new AppException(
     'NOT_FOUND',
@@ -141,6 +206,7 @@ export class OperatorsService implements OnModuleInit {
     private readonly documents: DocumentsService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly tokens: AccountTokensService,
   ) {}
 
   onModuleInit(): void {
@@ -239,6 +305,183 @@ export class OperatorsService implements OnModuleInit {
         return user;
       }),
     );
+  }
+
+  // --- Added by Flyviman staff (CR-3 F2) -----------------------------------
+
+  /**
+   * An operator added by operations or a super administrator: the
+   * organisation in DRAFT, its administrator's account waiting for the
+   * emailed invitation (no password, nothing accepted yet) and the
+   * membership, in one transaction with its audit record. The invitation
+   * follows the commit; its link also asks the administrator to accept the
+   * terms, which the member of staff who added them cannot do for them. An
+   * email already in use, or a GSTIN or permit number another operator has,
+   * is refused (409) with that operator's id when there is one.
+   */
+  async createByAdmin(
+    actor: AuthUser,
+    input: AdminOperatorInput,
+    claim: IdempotencyClaim,
+  ): Promise<OperatorRecord> {
+    const email = normaliseEmail(input.email);
+    const created = await uniqueOrNull(() =>
+      this.prisma.$transaction(async (tx) => {
+        // Serialises the duplicate checks: they have no unique index.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('operators:create_by_admin'))`;
+        await this.assertNotRegistered(tx, email, input);
+        const user = await this.users.create(
+          { email, role: Role.OPERATOR_ADMIN },
+          tx,
+        );
+        const operator = await tx.operator.create({
+          data: {
+            legalName: input.legalName,
+            tradingName: input.tradingName || null,
+            registrationNumber: input.registrationNumber || null,
+            taxNumber: input.taxNumber || null,
+            contactName: input.contactName,
+            contactEmail: email,
+            contactPhone: input.contactPhone || null,
+          },
+        });
+        await tx.operatorMember.create({
+          data: { operatorId: operator.id, userId: user.id },
+        });
+        // Ids and the status only: no names or contact details.
+        await this.audit.record(
+          {
+            action: 'operator.create_by_admin',
+            entityType: 'Operator',
+            entityId: operator.id,
+            actor: { id: actor.id, role: actor.role },
+            after: { status: OperatorStatus.DRAFT, administratorId: user.id },
+          },
+          tx,
+        );
+        await markIdempotencyCommitted(tx, claim);
+        return { operator, userId: user.id };
+      }),
+    );
+    if (!created) throw emailInUse();
+    await this.inviteAdministrator(created.operator, created.userId, email);
+    return created.operator;
+  }
+
+  /**
+   * Sends the administrator's invitation again with a new link, which
+   * cancels the one sent before. Only while an administrator invited by
+   * Flyviman has not accepted (409 `OPERATOR_INVITE_NOT_PENDING`).
+   */
+  async resendInvite(
+    actor: AuthUser,
+    operatorId: string,
+    claim: IdempotencyClaim,
+  ): Promise<OperatorRecord> {
+    const pending = await this.prisma.$transaction(async (tx) => {
+      const operator = await tx.operator.findUnique({
+        where: { id: operatorId },
+      });
+      if (!operator) throw notFound();
+      const member = await tx.operatorMember.findFirst({
+        where: { operatorId, user: PENDING_ADMINISTRATOR },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { userId: true, user: { select: { email: true } } },
+      });
+      if (!member?.user.email) {
+        throw new AppException(
+          'OPERATOR_INVITE_NOT_PENDING',
+          'No invitation is waiting: the administrator has already accepted it, or the account is suspended.',
+          HttpStatus.CONFLICT,
+        );
+      }
+      await this.audit.record(
+        {
+          action: 'operator.reinvite',
+          entityType: 'Operator',
+          entityId: operatorId,
+          actor: { id: actor.id, role: actor.role },
+          after: { administratorId: member.userId },
+        },
+        tx,
+      );
+      await markIdempotencyCommitted(tx, claim);
+      return { operator, userId: member.userId, email: member.user.email };
+    });
+    await this.inviteAdministrator(
+      pending.operator,
+      pending.userId,
+      pending.email,
+    );
+    return pending.operator;
+  }
+
+  /** Whether an administrator invited by Flyviman has yet to accept. */
+  async invitePending(operatorId: string): Promise<boolean> {
+    const waiting = await this.prisma.operatorMember.count({
+      where: { operatorId, user: PENDING_ADMINISTRATOR },
+    });
+    return waiting > 0;
+  }
+
+  /**
+   * Refuses an email that already has an account, and a GSTIN or permit
+   * number another operator already has, compared without case, spaces or
+   * punctuation (stored values are kept as typed).
+   */
+  private async assertNotRegistered(
+    tx: Prisma.TransactionClient,
+    email: string,
+    input: AdminOperatorInput,
+  ): Promise<void> {
+    const account = await this.users.findAccountBy({ email }, tx);
+    if (account) {
+      const member = await tx.operatorMember.findUnique({
+        where: { userId: account.id },
+        select: { operatorId: true },
+      });
+      throw emailInUse(member?.operatorId);
+    }
+    const tax = identifierKey(input.taxNumber);
+    if (tax) {
+      const [row] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Operator"
+        WHERE upper(regexp_replace("taxNumber", '[^A-Za-z0-9]', '', 'g')) = ${tax}
+        ORDER BY "createdAt", id LIMIT 1`;
+      if (row) throw operatorRegistered('taxNumber', row.id);
+    }
+    const permit = identifierKey(input.registrationNumber);
+    if (permit) {
+      const [row] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Operator"
+        WHERE upper(regexp_replace("registrationNumber", '[^A-Za-z0-9]', '', 'g')) = ${permit}
+        ORDER BY "createdAt", id LIMIT 1`;
+      if (row) throw operatorRegistered('registrationNumber', row.id);
+    }
+  }
+
+  /**
+   * Emails the administrator a new invitation link (the previous one stops
+   * working). The link carries `terms=1`, so the page asks for the terms.
+   */
+  private async inviteAdministrator(
+    operator: OperatorRecord,
+    userId: string,
+    email: string,
+  ): Promise<void> {
+    const token = await this.tokens.issue(userId, 'invitation');
+    await this.notifications.send({
+      userId,
+      channel: 'EMAIL',
+      templateKey: 'operator.admin_invitation',
+      to: email,
+      secret: true,
+      variables: {
+        operatorName: operator.tradingName ?? operator.legalName,
+        link: `${this.users.passwordLink(token)}&terms=1`,
+        hours: ACCOUNT_TOKEN_TTL_SECONDS.invitation / 3600,
+      },
+    });
   }
 
   // --- The operator's own profile ----------------------------------------
