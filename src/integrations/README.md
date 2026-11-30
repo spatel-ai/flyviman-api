@@ -16,6 +16,7 @@ Each integration is a folder containing:
 | `RoutingProvider`          | Distance between two locations                        | Built-in great-circle with routing factor                                            | M5        |
 | `AirlineInventoryProvider` | Scheduled search, fare rules, revalidation, booking   | Not chosen. Mock built (`AIRLINE_PROVIDER=mock`, deterministic Indian domestic data) | M6        |
 | `PaymentGatewayProvider`   | Orders, signature verification, webhooks, refunds     | Razorpay (`PAYMENT_PROVIDER=razorpay`, built). Mock built and the default            | M9        |
+| `AssistantProvider`        | Homepage chat replies                                 | The client's service (`ASSISTANT_PROVIDER=http`, built). Mock and off built          | CR-3      |
 
 Every call to a real provider has a timeout, bounded retries for safe operations, and a defined fallback. Provider errors are mapped to our error codes and never passed through to clients.
 
