@@ -5,7 +5,6 @@ import {
   Param,
   ParseUUIDPipe,
   Res,
-  StreamableFile,
 } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
@@ -85,13 +84,14 @@ export class ContentController {
   })
   async offerImage(
     @Param('fileId', ParseUUIDPipe) fileId: string,
-    @Res({ passthrough: true }) response: Response,
-  ): Promise<StreamableFile> {
+    @Res() response: Response,
+  ): Promise<void> {
     const { stream, contentType } = await this.content.offerImage(fileId);
     response.setHeader('Cache-Control', 'public, max-age=86400, immutable');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     // The web app, on another origin, shows these in an <img>.
     response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    return new StreamableFile(stream, { type: contentType });
+    response.setHeader('Content-Type', contentType);
+    stream.pipe(response);
   }
 }
