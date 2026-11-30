@@ -239,7 +239,8 @@ export class DocumentsService {
    * owns, in the caller's transaction, queues their files for deletion
    * (`StoragePurge`, committed with it) and returns their storage keys for
    * `purgeStored` once it commits. The records the files were attached to
-   * must already be gone (each link is RESTRICT).
+   * must already be gone (each link is RESTRICT, except
+   * ContentItem.imageFileId, which is SetNull).
    */
   async forgetOwnedFiles(
     ownerId: string,
