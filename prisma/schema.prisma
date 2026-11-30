@@ -363,6 +363,8 @@ enum FilePurpose {
   AIRCRAFT_DOCUMENT
   /// A medical document for an air ambulance request (restricted, rule 8).
   AIR_AMBULANCE_DOCUMENT
+  /// A marketing image (offer banner) published on the public site.
+  MARKETING_IMAGE
 }
 
 /// Metadata for a file in private storage. A file is usable once `uploadedAt`
@@ -381,6 +383,7 @@ model StoredFile {
 
   owner                User                  @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   airAmbulanceDocument AirAmbulanceDocument?
+  contentItems         ContentItem[]
 
   @@index([ownerId])
 }
@@ -481,6 +484,7 @@ enum ContentKind {
   BANNER
   FAQ
   POLICY
+  OFFER
 }
 
 // ---------------------------------------------------------------------------
@@ -829,11 +833,26 @@ model ContentItem {
   region      String?
   sortOrder   Int         @default(0)
   publishedAt DateTime?   @db.Timestamptz
+  /// OFFER: the marketing image (StoredFile, purpose MARKETING_IMAGE).
+  imageFileId String?     @db.Uuid
+  ctaLabel    String?     @db.VarChar(40)
+  ctaPath     String?     @db.VarChar(200)
+  /// OFFER: the promotion this offer advertises, if any.
+  promotionId String?     @db.Uuid
+  /// OFFER: visible window (UTC); null means open-ended.
+  startsAt    DateTime?   @db.Timestamptz
+  endsAt      DateTime?   @db.Timestamptz
   createdAt   DateTime    @default(now()) @db.Timestamptz
   updatedAt   DateTime    @updatedAt @db.Timestamptz
 
+  imageFile StoredFile? @relation(fields: [imageFileId], references: [id], onDelete: SetNull)
+  promotion Promotion?  @relation(fields: [promotionId], references: [id], onDelete: SetNull)
+
   @@unique([kind, slug])
   @@index([kind, publishedAt, sortOrder])
+  @@index([kind, publishedAt, startsAt, endsAt])
+  @@index([imageFileId])
+  @@index([promotionId])
 }
 
 /// Every published version of a policy, kept for good (append-only). A
@@ -1107,7 +1126,8 @@ model Promotion {
   createdAt          DateTime         @default(now()) @db.Timestamptz
   updatedAt          DateTime         @updatedAt @db.Timestamptz
 
-  redemptions PromotionRedemption[]
+  redemptions  PromotionRedemption[]
+  contentItems ContentItem[]
 
   @@index([createdAt])
 }
