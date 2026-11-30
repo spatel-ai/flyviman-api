@@ -4,6 +4,7 @@ import type {
   PricingRuleType,
 } from '../../generated/prisma/enums.js';
 import { hasHiddenCharacter } from '../../common/validation/text.js';
+import { checkShortNotice } from './short-notice.js';
 
 /**
  * Rule types Flyviman's finance team sets through `/admin/pricing-rules`
@@ -14,7 +15,10 @@ import { hasHiddenCharacter } from '../../common/validation/text.js';
  * `MIN_BILLABLE_HOURS` and `POSITIONING` are defaults here, for all aircraft
  * or one category; operators override them for their own organisation and
  * aircraft. `MATCHING_LIMITS` is not a price: matching reads it, and the
- * platform and category rules both apply (stricter wins).
+ * platform and category rules both apply (stricter wins). `SHORT_NOTICE`
+ * (CR-4) is the default curve here; `enabled: false` is the master switch
+ * for all aircraft or one category, which no operator curve overrides. The
+ * platform rule is switched off, never ended.
  */
 export const ADMIN_RULE_TYPES = [
   'COMMISSION',
@@ -29,6 +33,7 @@ export const ADMIN_RULE_TYPES = [
   'SERVICE_FEE',
   'DISCOUNT',
   'MATCHING_LIMITS',
+  'SHORT_NOTICE',
 ] as const satisfies readonly PricingRuleType[];
 
 /** Platform rules every price can do without; the others cannot be ended. */
@@ -84,8 +89,11 @@ const percent = (max: number): Field => ({
   decimals: 2,
 });
 
-/** Exact config shape and bounds per type; nothing else is accepted. */
-const SHAPES: Record<AdminRuleType, Shape> = {
+/**
+ * Exact config shape and bounds per type; nothing else is accepted.
+ * `SHORT_NOTICE` holds a list of steps, so it has its own check.
+ */
+const SHAPES: Record<Exclude<AdminRuleType, 'SHORT_NOTICE'>, Shape> = {
   COMMISSION: {
     required: {
       percent: percent(50),
@@ -174,6 +182,12 @@ export function checkRuleConfig(
       ok: false,
       errors: [{ field: 'config', message: 'config must be an object.' }],
     };
+  }
+  if (type === 'SHORT_NOTICE') {
+    const check = checkShortNotice(config);
+    return check.ok
+      ? { ok: true, config: { ...check.config } }
+      : { ok: false, errors: check.errors };
   }
   const source = config as Record<string, unknown>;
   const shape = SHAPES[type];

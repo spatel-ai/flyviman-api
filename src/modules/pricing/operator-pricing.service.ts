@@ -4,6 +4,7 @@ import { indiaDateTime } from '../../common/india-date.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
+  type AircraftCategory,
   NotificationChannel,
   OperatorStatus,
   PricingRuleScope,
@@ -16,6 +17,7 @@ import type { AuthUser } from '../auth/auth-user.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { OperatorsService } from '../operators/operators.service.js';
 import { AircraftService } from '../aircraft/aircraft.service.js';
+import { adminAccess } from '../operators/operator-access.js';
 import type {
   AdminAircraftPricingChangeDto,
   AdminAircraftPricingDto,
@@ -28,9 +30,14 @@ import type {
   OperatorPricingDto,
   OperatorPricingResponseDto,
 } from './dto/operator-pricing.dto.js';
+import type {
+  SetShortNoticeDto,
+  ShortNoticeViewDto,
+} from './dto/short-notice.dto.js';
 import { planRuleChanges } from './rule-changes.js';
-import type { RuleConfigs, RuleRow } from './rules.js';
+import { resolveShortNotice, type RuleConfigs, type RuleRow } from './rules.js';
 import { lockRuleKey } from './rule-lock.js';
+import { checkShortNotice, type ShortNoticeConfig } from './short-notice.js';
 
 const OPERATOR_TYPES = [
   PricingRuleType.MIN_BILLABLE_HOURS,
@@ -134,7 +141,11 @@ export class OperatorPricingService {
   ): Promise<OperatorPricingResponseDto> {
     return toOperatorDto(
       await this.inForce(PricingRuleScope.OPERATOR, operatorId, OPERATOR_TYPES),
-      await this.lastChangedByFlyviman(PricingRuleScope.OPERATOR, operatorId),
+      await this.lastChangedByFlyviman(
+        PricingRuleScope.OPERATOR,
+        operatorId,
+        OPERATOR_TYPES,
+      ),
     );
   }
 
@@ -288,7 +299,11 @@ export class OperatorPricingService {
       aircraftId,
       rules,
       names,
-      await this.lastChangedByFlyviman(PricingRuleScope.AIRCRAFT, aircraftId),
+      await this.lastChangedByFlyviman(
+        PricingRuleScope.AIRCRAFT,
+        aircraftId,
+        AIRCRAFT_TYPES,
+      ),
     );
   }
 
@@ -415,6 +430,160 @@ export class OperatorPricingService {
     );
   }
 
+  // --- Short-notice pricing (CR-4) ----------------------------------------
+
+  // Short-notice curves are Flyviman's (owner, 2026-11-30): finance and
+  // super administrators set an operator's fleet curve and its aircraft's
+  // curves. Operators neither see nor change them, so a change is not told
+  // to them and never moves `lastChangedByFlyvimanAt` of their rates.
+
+  /** An operator's fleet curve, for finance and super administrators. */
+  async adminGetShortNotice(operatorId: string): Promise<ShortNoticeViewDto> {
+    await this.operators.getById(operatorId);
+    return this.shortNoticeView(operatorId, null);
+  }
+
+  /**
+   * Sets an approved operator's fleet curve, with a reason: unknown 404,
+   * not approved 409.
+   */
+  async adminSetShortNotice(
+    actor: Actor,
+    operatorId: string,
+    dto: SetShortNoticeDto & { reason: string },
+  ): Promise<ShortNoticeViewDto> {
+    await this.approvedOperator(operatorId);
+    const { reason, ...input } = dto;
+    await this.writeShortNotice(
+      actor,
+      PricingRuleScope.OPERATOR,
+      operatorId,
+      input,
+      reason,
+    );
+    return this.shortNoticeView(operatorId, null);
+  }
+
+  async adminGetAircraftShortNotice(
+    operatorId: string,
+    aircraftId: string,
+  ): Promise<ShortNoticeViewDto> {
+    await this.operators.getById(operatorId);
+    const aircraft = await this.aircraft.inReach(
+      adminAccess(operatorId),
+      aircraftId,
+    );
+    return this.shortNoticeView(operatorId, aircraft);
+  }
+
+  async adminSetAircraftShortNotice(
+    actor: Actor,
+    operatorId: string,
+    aircraftId: string,
+    dto: SetShortNoticeDto & { reason: string },
+  ): Promise<ShortNoticeViewDto> {
+    await this.approvedOperator(operatorId);
+    const aircraft = await this.aircraft.inReach(
+      adminAccess(operatorId),
+      aircraftId,
+    );
+    const { reason, ...input } = dto;
+    await this.writeShortNotice(
+      actor,
+      PricingRuleScope.AIRCRAFT,
+      aircraftId,
+      input,
+      reason,
+    );
+    return this.shortNoticeView(operatorId, aircraft);
+  }
+
+  /** Sets or removes one level's curve as a new rule version; true when it changed. */
+  private async writeShortNotice(
+    actor: Actor,
+    scope: PricingRuleScope,
+    scopeRef: string,
+    dto: SetShortNoticeDto,
+    reason?: string,
+  ): Promise<boolean> {
+    const config = shortNoticeConfig(dto);
+    return this.save(
+      actor,
+      scope,
+      scopeRef,
+      [PricingRuleType.SHORT_NOTICE],
+      () => new Map([[PricingRuleType.SHORT_NOTICE, config]]),
+      reason,
+    );
+  }
+
+  /**
+   * The fleet's (no aircraft) or one aircraft's short-notice pricing,
+   * resolved exactly as the engine resolves it. The fleet view has no
+   * category, so only the platform master switch and default apply there.
+   */
+  private async shortNoticeView(
+    operatorId: string,
+    aircraft: { id: string; category: AircraftCategory } | null,
+  ): Promise<ShortNoticeViewDto> {
+    const now = new Date();
+    const rules = await this.prisma.pricingRule.findMany({
+      where: {
+        type: PricingRuleType.SHORT_NOTICE,
+        isActive: true,
+        validFrom: { lte: now },
+        AND: [
+          { OR: [{ validTo: null }, { validTo: { gt: now } }] },
+          {
+            OR: [
+              { scope: PricingRuleScope.PLATFORM },
+              ...(aircraft
+                ? [
+                    {
+                      scope: PricingRuleScope.CATEGORY,
+                      scopeRef: aircraft.category,
+                    },
+                    {
+                      scope: PricingRuleScope.AIRCRAFT,
+                      scopeRef: aircraft.id,
+                    },
+                  ]
+                : []),
+              { scope: PricingRuleScope.OPERATOR, scopeRef: operatorId },
+            ],
+          },
+        ],
+      },
+      orderBy: [{ scope: 'asc' }, { version: 'desc' }],
+      select: RULE_SELECT,
+    });
+    const { rule, masterEnabled } = resolveShortNotice(rules, {
+      aircraftId: aircraft?.id ?? '',
+      operatorId,
+      // No category for the fleet: no category rule applies.
+      category: (aircraft?.category ?? '') as AircraftCategory,
+    });
+    const ownScope = aircraft
+      ? PricingRuleScope.AIRCRAFT
+      : PricingRuleScope.OPERATOR;
+    const own = rules.find((row) => row.scope === ownScope);
+    const platform = rules.find(
+      (row) => row.scope === PricingRuleScope.PLATFORM,
+    );
+    const off = { enabled: false, steps: [] };
+    return {
+      own: own ? storedCurve(own.config) : null,
+      effective: rule
+        ? {
+            ...storedCurve(rule.config),
+            source: rule.scope as ShortNoticeViewDto['effective']['source'],
+          }
+        : { ...off, source: 'PLATFORM' },
+      masterEnabled,
+      platformDefault: platform ? storedCurve(platform.config) : off,
+    };
+  }
+
   // --- Internals ----------------------------------------------------------
 
   /** Each route between two different active locations, listed once. */
@@ -503,9 +672,12 @@ export class OperatorPricingService {
   private async lastChangedByFlyviman(
     scope: PricingRuleScope,
     scopeRef: string,
+    types: readonly PricingRuleType[],
   ): Promise<string | null> {
+    // Only the types the operator sees: Flyviman's short-notice curves at
+    // this scope are not the operator's (owner, 2026-11-30).
     const rules = await this.prisma.pricingRule.findMany({
-      where: { scope, scopeRef },
+      where: { scope, scopeRef, type: { in: [...types] } },
       select: { id: true },
     });
     if (rules.length === 0) return null;
@@ -782,6 +954,48 @@ export function fixedRouteProblems(
     seen.add(pair);
   });
   return problems;
+}
+
+/**
+ * The curve a PUT asks for: null to inherit (`{ inherit: true }` alone),
+ * else checked and normalised (`checkShortNotice`). 400 otherwise.
+ */
+export function shortNoticeConfig(
+  dto: SetShortNoticeDto,
+): RuleConfigs['SHORT_NOTICE'] | null {
+  if (dto.inherit === true) {
+    if (dto.enabled !== undefined || dto.steps !== undefined) {
+      throw new AppException(
+        'VALIDATION_ERROR',
+        'The short-notice pricing is not valid.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'inherit', issue: 'is not combined with enabled or steps' }],
+      );
+    }
+    return null;
+  }
+  const check = checkShortNotice(
+    { enabled: dto.enabled, steps: dto.steps },
+    '',
+  );
+  if (!check.ok) {
+    throw new AppException(
+      'VALIDATION_ERROR',
+      'The short-notice pricing is not valid.',
+      HttpStatus.BAD_REQUEST,
+      check.errors.map((error) => ({
+        field: error.field,
+        issue: error.message,
+      })),
+    );
+  }
+  return check.config;
+}
+
+/** A stored curve as the API shows it; anything malformed shows as off. */
+function storedCurve(config: unknown): ShortNoticeConfig {
+  const check = checkShortNotice(config);
+  return check.ok ? check.config : { enabled: false, steps: [] };
 }
 
 function storedConfig<K extends keyof RuleConfigs>(

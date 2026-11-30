@@ -492,7 +492,7 @@ const REASON_DOC = {
 };
 
 /** Why a change is made on the operator's behalf: plain text (line breaks allowed), 10 to 500 characters. */
-function Reason() {
+export function Reason() {
   return function (target: object, key: string) {
     ApiProperty(REASON_DOC)(target, key);
     Transform(({ value }: { value: unknown }) =>

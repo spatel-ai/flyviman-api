@@ -5146,7 +5146,8 @@
                 "MARKUP",
                 "SERVICE_FEE",
                 "DISCOUNT",
-                "MATCHING_LIMITS"
+                "MATCHING_LIMITS",
+                "SHORT_NOTICE"
               ]
             }
           },
@@ -5842,6 +5843,186 @@
           }
         ],
         "summary": "Set one aircraft's rates on the operator's behalf (new rule versions, audited)",
+        "tags": [
+          "admin: pricing"
+        ]
+      }
+    },
+    "/api/v1/admin/operators/{id}/pricing/short-notice": {
+      "get": {
+        "description": "The operator’s own fleet curve (null when it inherits), the curve in force without an aircraft (the fleet curve or the platform default), the platform master switch and the platform default. Flyviman’s only: operators never see it (owner, 2026-11-30); 403 for operations (D-179); 404 for an unknown operator.",
+        "operationId": "AdminOperatorPricingController_getShortNotice",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortNoticeViewDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "An operator's fleet short-notice pricing (CR-4)",
+        "tags": [
+          "admin: pricing"
+        ]
+      },
+      "put": {
+        "description": "`{ enabled, steps, reason }` sets the fleet curve (`enabled: false` switches it off for the fleet and keeps the steps); `{ inherit: true, reason }` removes it, so the platform default applies. A platform or category master switch that is off still wins. The reason (10 to 500 characters) is kept in the audit record. 404 for an unknown operator; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.",
+        "operationId": "AdminOperatorPricingController_setShortNotice",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSetShortNoticeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortNoticeViewDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Set or remove an operator's fleet short-notice curve (new rule version, audited)",
+        "tags": [
+          "admin: pricing"
+        ]
+      }
+    },
+    "/api/v1/admin/operators/{id}/aircraft/{aircraftId}/pricing/short-notice": {
+      "get": {
+        "description": "404 for an unknown operator, or an aircraft that is not this operator’s.",
+        "operationId": "AdminOperatorPricingController_getAircraftShortNotice",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "aircraftId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortNoticeViewDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One of an operator's aircraft's short-notice pricing (CR-4)",
+        "tags": [
+          "admin: pricing"
+        ]
+      },
+      "put": {
+        "description": "`{ enabled, steps, reason }` sets the aircraft’s curve (`enabled: false` switches it off for this aircraft); `{ inherit: true, reason }` removes it, so the fleet curve, the category curve or the platform default applies. 404 for an unknown operator or an aircraft that is not its; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.",
+        "operationId": "AdminOperatorPricingController_setAircraftShortNotice",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "aircraftId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSetShortNoticeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShortNoticeViewDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Set or remove one aircraft's short-notice curve (new rule version, audited)",
         "tags": [
           "admin: pricing"
         ]
@@ -16952,7 +17133,8 @@
               "MARKUP",
               "SERVICE_FEE",
               "DISCOUNT",
-              "MATCHING_LIMITS"
+              "MATCHING_LIMITS",
+              "SHORT_NOTICE"
             ]
           },
           "scope": {
@@ -17886,6 +18068,165 @@
           "reason"
         ]
       },
+      "ShortNoticeStepDto": {
+        "type": "object",
+        "properties": {
+          "minDays": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 365,
+            "description": "From this many calendar days before departure (India time), inclusive; 0 is the day itself. Distinct within a curve.",
+            "example": 4
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "The multiplier on the operator subtotal, two decimals at most.",
+            "example": 1.4
+          }
+        },
+        "required": [
+          "minDays",
+          "factor"
+        ]
+      },
+      "ShortNoticeCurveDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Off: no short-notice adjustment where this curve applies."
+          },
+          "steps": {
+            "maxItems": 12,
+            "description": "At most 12 steps, at least one when on; when off, the steps are kept (any number up to 12, or none) so switching back on restores the curve. The factor is the one of the step with the highest `minDays` at most the days left; a departure further out than every step pays 1.0. Returned from the furthest out.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShortNoticeStepDto"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "steps"
+        ]
+      },
+      "ShortNoticeSource": {
+        "type": "string",
+        "enum": [
+          "AIRCRAFT",
+          "OPERATOR",
+          "CATEGORY",
+          "PLATFORM"
+        ],
+        "description": "Whose curve applies: the most specific set, unless a Flyviman master switch (platform or category) is off, which then applies."
+      },
+      "ShortNoticeEffectiveDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Off: no short-notice adjustment where this curve applies."
+          },
+          "steps": {
+            "maxItems": 12,
+            "description": "At most 12 steps, at least one when on; when off, the steps are kept (any number up to 12, or none) so switching back on restores the curve. The factor is the one of the step with the highest `minDays` at most the days left; a departure further out than every step pays 1.0. Returned from the furthest out.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShortNoticeStepDto"
+            }
+          },
+          "source": {
+            "description": "Whose curve applies: the most specific set, unless a Flyviman master switch (platform or category) is off, which then applies.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ShortNoticeSource"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "steps",
+          "source"
+        ]
+      },
+      "ShortNoticeViewDto": {
+        "type": "object",
+        "properties": {
+          "own": {
+            "nullable": true,
+            "description": "The curve set at this level (the fleet, or this aircraft); null when it inherits.",
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ShortNoticeCurveDto"
+              }
+            ]
+          },
+          "effective": {
+            "description": "The curve the engine applies. For the fleet view, without an aircraft or category: the fleet curve or the platform default. For an aircraft: aircraft, fleet, category, then platform.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ShortNoticeEffectiveDto"
+              }
+            ]
+          },
+          "masterEnabled": {
+            "type": "boolean",
+            "description": "False when Flyviman has switched short-notice pricing off (platform, or this aircraft’s category); no curve below applies then. The fleet view reflects the platform switch only."
+          },
+          "platformDefault": {
+            "description": "Flyviman’s platform curve, the starting point for a new curve.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ShortNoticeCurveDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "own",
+          "effective",
+          "masterEnabled",
+          "platformDefault"
+        ]
+      },
+      "AdminSetShortNoticeDto": {
+        "type": "object",
+        "properties": {
+          "inherit": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "True alone removes this level’s curve, so the next level’s applies. Not combined with `enabled` or `steps`."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Required unless `inherit`. Off: no adjustment here."
+          },
+          "steps": {
+            "maxItems": 12,
+            "description": "Required unless `inherit`. At most 12 steps, at least one when on; when off, the steps are kept (any number up to 12, or none) so switching back on restores the curve. The factor is the one of the step with the highest `minDays` at most the days left; a departure further out than every step pays 1.0. Returned from the furthest out.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShortNoticeStepDto"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 500,
+            "description": "Why Flyviman changes the operator’s rates. Kept in the audit record and sent to the operator’s administrators.",
+            "example": "Rates agreed with the operator by email on 28 November"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
       "AuditLogResponseDto": {
         "type": "object",
         "properties": {
@@ -18805,12 +19146,19 @@
                 "$ref": "#/components/schemas/SearchPriceDto"
               }
             ]
+          },
+          "shortNoticeFactor": {
+            "type": "number",
+            "nullable": true,
+            "description": "The short-notice factor in the lowest estimate (CR-4), for example 1.4; null when none applied or nothing is priced.",
+            "example": 1.4
           }
         },
         "required": [
           "date",
           "availableCount",
-          "lowest"
+          "lowest",
+          "shortNoticeFactor"
         ]
       },
       "FareCalendarResponseDto": {

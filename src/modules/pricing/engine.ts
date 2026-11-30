@@ -4,6 +4,11 @@ import type {
 } from '../../generated/prisma/enums.js';
 import type { PriceAssumption, PriceWarning } from './notes.js';
 import type { OperatorRate, ResolvedRules, RuleRow } from './rules.js';
+import {
+  daysBeforeDeparture,
+  shortNoticeFactor,
+  shortNoticeLabel,
+} from './short-notice.js';
 
 /**
  * The charter and helicopter price engine (docs/architecture/pricing-engine.md),
@@ -85,6 +90,7 @@ export const LINE_CODES = [
   'OTHER',
   'LANDING_HANDLING',
   'MIN_CHARGE',
+  'SHORT_NOTICE',
   'PLATFORM_FEE',
   'MARKUP',
   'SERVICE_FEE',
@@ -149,6 +155,11 @@ export interface EngineResult {
   totalMinor: number;
   operatorPayableMinor: number;
   platformRevenueMinor: number;
+  /**
+   * The short-notice factor applied to the operator subtotal (CR-4); 1 when
+   * none applied.
+   */
+  shortNoticeFactor: number;
   currency: 'INR';
   validUntil: Date;
   appliedRules: AppliedRule[];
@@ -516,6 +527,7 @@ function priceTrip(
       totalMinor: 0,
       operatorPayableMinor: 0,
       platformRevenueMinor: 0,
+      shortNoticeFactor: 1,
       currency: 'INR',
       validUntil,
       appliedRules: applied(used),
@@ -852,6 +864,31 @@ function priceTrip(
     baseMinor = minCharge;
   }
 
+  // Short notice (CR-4): the operator subtotal rises as departure nears, so
+  // the operator keeps the uplift and Flyviman's charges and tax follow it.
+  // Never for air ambulance (rule 7).
+  let noticeFactor = 1;
+  if (!aircraft.category.startsWith('AIR_AMBULANCE')) {
+    const curve = use(rules.SHORT_NOTICE);
+    if (curve) {
+      const days = daysBeforeDeparture(input.now, input.departureAt);
+      const factor = shortNoticeFactor(curve, days);
+      // The factor has two decimals: (factor - 1) is a whole percent, so
+      // the one rounding rule applies.
+      const upliftMinor = percentOf(baseMinor, Math.round(factor * 100) - 100);
+      if (upliftMinor > 0) {
+        noticeFactor = factor;
+        breakdown.push({
+          code: 'SHORT_NOTICE',
+          label: shortNoticeLabel(days),
+          amountMinor: upliftMinor,
+          basis: `${factor}× the operator subtotal, ${days} days before departure (${rules.SHORT_NOTICE!.rule.scope.toLowerCase()} curve)`,
+        });
+        baseMinor += upliftMinor;
+      }
+    }
+  }
+
   // Flyviman's charges on the operator subtotal: commission, markup and a
   // service fee, then any discount (funded by Flyviman, so the operator's
   // payable never moves), then tax on what the customer pays before tax.
@@ -984,6 +1021,7 @@ function priceTrip(
           : baseMinor,
       platformRevenueMinor:
         commissionMinor + markupMinor + serviceFeeMinor - discountsMinor,
+      shortNoticeFactor: noticeFactor,
       currency: 'INR',
       validUntil,
       appliedRules: promotion

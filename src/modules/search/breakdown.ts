@@ -39,6 +39,9 @@ export const SHOWN_LINES: ReadonlySet<string> = new Set<LineCode>([
   'OTHER',
   'LANDING_HANDLING',
   'MIN_CHARGE',
+  // Labelled with the days left only; its basis (the factor and whose
+  // curve) is never shown (CR-4).
+  'SHORT_NOTICE',
   'PLATFORM_FEE',
   'SERVICE_FEE',
   'DISCOUNT',

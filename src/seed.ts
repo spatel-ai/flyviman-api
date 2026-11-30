@@ -225,6 +225,23 @@ const PLATFORM_RULES: { type: string; config: Prisma.InputJsonValue }[] = [
   { type: 'MIN_BILLABLE_HOURS', config: { hours: 1 } },
   { type: 'POSITIONING', config: { rateFactor: 0.8, freeWithinKm: 50 } },
   { type: 'VALIDITY', config: { minutes: 60 } },
+  // Short-notice pricing (CR-4), on by default: 14+ days 1.0, 10-13 1.2,
+  // 7-9 1.3, 4-6 1.4, 2-3 1.5, tomorrow 1.8, the same day 2.0.
+  {
+    type: 'SHORT_NOTICE',
+    config: {
+      enabled: true,
+      steps: [
+        { minDays: 14, factor: 1 },
+        { minDays: 10, factor: 1.2 },
+        { minDays: 7, factor: 1.3 },
+        { minDays: 4, factor: 1.4 },
+        { minDays: 2, factor: 1.5 },
+        { minDays: 1, factor: 1.8 },
+        { minDays: 0, factor: 2 },
+      ],
+    },
+  },
 ];
 
 async function ensurePricingRules() {

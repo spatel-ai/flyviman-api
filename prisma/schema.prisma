@@ -989,6 +989,9 @@ enum PricingRuleType {
   /// Flyviman's cancellation tiers, one platform table for every operator
   /// (D-172). Not a price; snapshotted on each booking request (rule 9).
   CANCELLATION_TIERS
+  /// Short-notice pricing (CR-4): a factor on the operator subtotal by days
+  /// before departure. Platform, category, operator or aircraft scope.
+  SHORT_NOTICE
 }
 
 /// Every price carries one (business rule 1).

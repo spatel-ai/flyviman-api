@@ -22,6 +22,10 @@ import {
   AircraftPricingResponseDto,
   OperatorPricingResponseDto,
 } from './dto/operator-pricing.dto.js';
+import {
+  AdminSetShortNoticeDto,
+  ShortNoticeViewDto,
+} from './dto/short-notice.dto.js';
 import { OperatorPricingService } from './operator-pricing.service.js';
 
 /**
@@ -97,5 +101,65 @@ export class AdminOperatorPricingController {
     @Body() dto: AdminAircraftPricingChangeDto,
   ): Promise<AircraftPricingResponseDto> {
     return this.pricing.adminSetAircraft(user, id, aircraftId, dto);
+  }
+
+  @Get(':id/pricing/short-notice')
+  @ApiOperation({
+    summary: "An operator's fleet short-notice pricing (CR-4)",
+    description:
+      'The operator’s own fleet curve (null when it inherits), the curve in force without an aircraft (the fleet curve or the platform default), the platform master switch and the platform default. Flyviman’s only: operators never see it (owner, 2026-11-30); 403 for operations (D-179); 404 for an unknown operator.',
+  })
+  @ApiOkResponse({ type: ShortNoticeViewDto })
+  getShortNotice(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ShortNoticeViewDto> {
+    return this.pricing.adminGetShortNotice(id);
+  }
+
+  @Put(':id/pricing/short-notice')
+  @ApiOperation({
+    summary:
+      "Set or remove an operator's fleet short-notice curve (new rule version, audited)",
+    description:
+      '`{ enabled, steps, reason }` sets the fleet curve (`enabled: false` switches it off for the fleet and keeps the steps); `{ inherit: true, reason }` removes it, so the platform default applies. A platform or category master switch that is off still wins. The reason (10 to 500 characters) is kept in the audit record. 404 for an unknown operator; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.',
+  })
+  @ApiOkResponse({ type: ShortNoticeViewDto })
+  setShortNotice(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AdminSetShortNoticeDto,
+  ): Promise<ShortNoticeViewDto> {
+    return this.pricing.adminSetShortNotice(user, id, dto);
+  }
+
+  @Get(':id/aircraft/:aircraftId/pricing/short-notice')
+  @ApiOperation({
+    summary: "One of an operator's aircraft's short-notice pricing (CR-4)",
+    description:
+      '404 for an unknown operator, or an aircraft that is not this operator’s.',
+  })
+  @ApiOkResponse({ type: ShortNoticeViewDto })
+  getAircraftShortNotice(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('aircraftId', ParseUUIDPipe) aircraftId: string,
+  ): Promise<ShortNoticeViewDto> {
+    return this.pricing.adminGetAircraftShortNotice(id, aircraftId);
+  }
+
+  @Put(':id/aircraft/:aircraftId/pricing/short-notice')
+  @ApiOperation({
+    summary:
+      "Set or remove one aircraft's short-notice curve (new rule version, audited)",
+    description:
+      '`{ enabled, steps, reason }` sets the aircraft’s curve (`enabled: false` switches it off for this aircraft); `{ inherit: true, reason }` removes it, so the fleet curve, the category curve or the platform default applies. 404 for an unknown operator or an aircraft that is not its; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.',
+  })
+  @ApiOkResponse({ type: ShortNoticeViewDto })
+  setAircraftShortNotice(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('aircraftId', ParseUUIDPipe) aircraftId: string,
+    @Body() dto: AdminSetShortNoticeDto,
+  ): Promise<ShortNoticeViewDto> {
+    return this.pricing.adminSetAircraftShortNotice(user, id, aircraftId, dto);
   }
 }
