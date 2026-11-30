@@ -645,9 +645,20 @@ test.describe('calculation viewer', () => {
     }[]) {
       expect(line.amountMinor === null).toBe(line.code !== 'TAX');
     }
+    // Operations do not see the short-notice line (D-179); finance does.
+    const notShortNotice = (line: { code: string }) =>
+      line.code !== 'SHORT_NOTICE';
+    expect(
+      full.breakdown.some((line: { code: string }) => !notShortNotice(line)),
+    ).toBe(true);
+    expect(limited.breakdown.every(notShortNotice)).toBe(true);
     expect(
       limited.breakdown.map((line: { label: string }) => line.label),
-    ).toEqual(full.breakdown.map((line: { label: string }) => line.label));
+    ).toEqual(
+      full.breakdown
+        .filter(notShortNotice)
+        .map((line: { label: string }) => line.label),
+    );
     await ops.dispose();
   });
 

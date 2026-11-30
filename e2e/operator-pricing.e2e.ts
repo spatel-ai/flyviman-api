@@ -322,10 +322,15 @@ test.describe('operator pricing', () => {
       54_000_000,
     );
     expect(shown('FLYING')?.amountMinor).toBe(
-      ['OPERATING', 'MIN_BILLABLE', 'POSITIONING', 'REPOSITIONING'].reduce(
-        (sum, code) => sum + (stored(code)?.amountMinor ?? 0),
-        0,
-      ),
+      [
+        'OPERATING',
+        'MIN_BILLABLE',
+        'POSITIONING',
+        'REPOSITIONING',
+        // The default curve (CR-4) adds its share on a departure in 4 days,
+        // folded into Flying for the customer (D-179).
+        'SHORT_NOTICE',
+      ].reduce((sum, code) => sum + (stored(code)?.amountMinor ?? 0), 0),
     );
 
     // Null clears; the rest stay.
@@ -388,7 +393,10 @@ test.describe('operator pricing', () => {
     // No hourly rate: the flight is the sector rate; positioning is excluded.
     const sector = await priced(request, trip);
     expect(sector.stored('OPERATING')?.amountMinor).toBe(25_000_000);
-    expect(sector.shown('FLYING')?.amountMinor).toBe(25_000_000);
+    // Departing in 4 days the default curve (CR-4) is 1.4: Flyviman's share
+    // is folded into Flying; the operator's own figure stays 25,000,000.
+    expect(sector.stored('SHORT_NOTICE')?.amountMinor).toBe(10_000_000);
+    expect(sector.shown('FLYING')?.amountMinor).toBe(35_000_000);
 
     // The flags cover every rate: a sector rate left out is kept under them.
     expect((await put({ taxInclusive: true })).data).toMatchObject({
