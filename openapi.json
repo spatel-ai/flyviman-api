@@ -9530,6 +9530,39 @@
         ]
       }
     },
+    "/api/v1/chat/messages": {
+      "post": {
+        "description": "A message of at most 500 characters and at most 6 earlier turns. Emails and long numbers are masked before the assistant sees them. The answer is plain text and up to four of our own links; it never states an amount or an outside address, and when the assistant is off, slow or answers badly, a fixed fallback is returned (still 200). Limited per caller (10 a minute by default; 429 `RATE_LIMITED`). Nothing is stored.",
+        "operationId": "ChatController_messages",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatMessageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReplyDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ask the homepage assistant a question",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/v1/enquiries": {
       "post": {
         "description": "Charter, aircraft sales or consultancy. Needs an email address or a phone number, or both. Operations are emailed; the answer is a reference and never repeats what was sent. Limited per caller (5 per 10 minutes by default; 429 `RATE_LIMITED`). A repeat with the same `Idempotency-Key` and body returns the first answer; with a different body, 409 `IDEMPOTENCY_CONFLICT`.",
@@ -12837,7 +12870,8 @@
           "AIRCRAFT_PHOTO",
           "AIRCRAFT_FLOOR_PLAN",
           "AIRCRAFT_DOCUMENT",
-          "AIR_AMBULANCE_DOCUMENT"
+          "AIR_AMBULANCE_DOCUMENT",
+          "MARKETING_IMAGE"
         ]
       },
       "PresignUploadDto": {
@@ -23360,6 +23394,97 @@
           "medical",
           "timeline",
           "emergencyNotice"
+        ]
+      },
+      "ChatTurnDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ]
+      },
+      "ChatMessageDto": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "example": "How do empty legs work?"
+          },
+          "history": {
+            "maxItems": 6,
+            "description": "The earlier turns of this conversation, oldest first.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatTurnDto"
+            }
+          }
+        },
+        "required": [
+          "message",
+          "history"
+        ]
+      },
+      "ChatActionDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SEARCH",
+              "ENQUIRY",
+              "WHATSAPP",
+              "CANCELLATION_TERMS"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "example": "Search flights"
+          },
+          "path": {
+            "type": "string",
+            "example": "/search",
+            "description": "A path on this site."
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "path"
+        ]
+      },
+      "ChatReplyDto": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Plain text. Never an amount or a link; a reply that had one is replaced by a fixed answer."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatActionDto"
+            }
+          }
+        },
+        "required": [
+          "text",
+          "actions"
         ]
       },
       "EnquiryTopic": {
