@@ -107,6 +107,18 @@ export class DocumentsService {
         [{ field: 'contentType', issue: 'must be a PDF, JPEG or PNG' }],
       );
     }
+    // Marketing images are shown on public pages: photographs only.
+    if (
+      input.purpose === FilePurpose.MARKETING_IMAGE &&
+      input.contentType === 'application/pdf'
+    ) {
+      throw new AppException(
+        'VALIDATION_ERROR',
+        'This file type is not accepted.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'contentType', issue: 'must be a JPEG or PNG' }],
+      );
+    }
     if (input.sizeBytes > MAX_UPLOAD_BYTES) {
       throw new AppException(
         'VALIDATION_ERROR',

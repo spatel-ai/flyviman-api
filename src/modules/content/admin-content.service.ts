@@ -1,20 +1,23 @@
 import { randomBytes } from 'node:crypto';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { requestContext } from '../../common/context/request-context.js';
 import { AppException } from '../../common/errors/app.exception.js';
-import type { ContentItem } from '../../generated/prisma/client.js';
+import type { ContentItem, Prisma } from '../../generated/prisma/client.js';
 import {
   ContentKind,
+  FilePurpose,
   type NotificationChannel,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { DocumentsService } from '../documents/documents.service.js';
 import {
   DEFAULT_TEMPLATES,
   placeholdersOf,
 } from '../notifications/templates.js';
+import { isOfferPath } from './offer-path.js';
 
-export type ManagedKind = 'BANNER' | 'FAQ';
+export type ManagedKind = 'BANNER' | 'FAQ' | 'OFFER';
 
 export interface ItemInput {
   title?: string;
@@ -22,7 +25,17 @@ export interface ItemInput {
   region?: string | null;
   sortOrder?: number;
   published?: boolean;
+  // Offers only.
+  imageFileId?: string | null;
+  ctaLabel?: string | null;
+  ctaPath?: string | null;
+  promoCode?: string | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
 }
+
+/** An offer is one line under its title. */
+const OFFER_BODY_MAX = 200;
 
 function notFound(what: string): AppException {
   return new AppException(
@@ -50,31 +63,163 @@ function snapshot(item: ContentItem) {
     region: item.region,
     sortOrder: item.sortOrder,
     published: item.publishedAt !== null,
+    imageFileId: item.imageFileId,
+    ctaLabel: item.ctaLabel,
+    ctaPath: item.ctaPath,
+    promotionId: item.promotionId,
+    startsAt: item.startsAt?.toISOString() ?? null,
+    endsAt: item.endsAt?.toISOString() ?? null,
   };
 }
+
+type ContentItemWithCode = ContentItem & {
+  promotion?: { code: string } | null;
+};
 
 const isoDay = () => new Date().toISOString().slice(0, 10);
 
 @Injectable()
 export class AdminContentService {
+  private readonly logger = new Logger(AdminContentService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly documents: DocumentsService,
   ) {}
 
   // Banners and questions -------------------------------------------------
 
-  list(kind: ManagedKind): Promise<ContentItem[]> {
-    return this.prisma.contentItem.findMany({
+  /** Every item with the code of the promotion it advertises, if any. */
+  async list(kind: ManagedKind): Promise<ContentItemWithCode[]> {
+    const items = await this.prisma.contentItem.findMany({
       where: { kind },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+      include: { promotion: { select: { code: true } } },
     });
+    return items;
   }
 
-  async create(kind: ManagedKind, input: ItemInput): Promise<ContentItem> {
+  /**
+   * Checks and resolves the offer-only fields of a create or update against
+   * what the item holds now. Claims a newly uploaded picture in the same
+   * transaction. Throws 400 listing every problem.
+   */
+  private async offerData(
+    tx: Prisma.TransactionClient,
+    input: ItemInput,
+    before: ContentItem | null,
+    published: boolean,
+  ): Promise<Prisma.ContentItemUncheckedUpdateInput> {
+    const issues: { field: string; issue: string }[] = [];
+    const data: Prisma.ContentItemUncheckedUpdateInput = {};
+
+    if (input.body !== undefined && input.body.length > OFFER_BODY_MAX) {
+      issues.push({
+        field: 'body',
+        issue: `An offer is one line, up to ${OFFER_BODY_MAX} characters.`,
+      });
+    }
+    if (input.ctaLabel !== undefined) data.ctaLabel = input.ctaLabel;
+    if (input.ctaPath !== undefined) {
+      if (input.ctaPath !== null && !isOfferPath(input.ctaPath)) {
+        issues.push({
+          field: 'ctaPath',
+          issue:
+            'Use a page on this site, for example /search or /charter (no other sites).',
+        });
+      }
+      data.ctaPath = input.ctaPath;
+    }
+    if (input.startsAt !== undefined) {
+      data.startsAt = input.startsAt ? new Date(input.startsAt) : null;
+    }
+    if (input.endsAt !== undefined) {
+      data.endsAt = input.endsAt ? new Date(input.endsAt) : null;
+    }
+    if (input.promoCode !== undefined) {
+      const code = input.promoCode?.trim().toUpperCase();
+      if (!code) {
+        data.promotionId = null;
+      } else {
+        const promotion = await tx.promotion.findUnique({ where: { code } });
+        if (promotion) data.promotionId = promotion.id;
+        else issues.push({ field: 'promoCode', issue: 'No such promotion.' });
+      }
+    }
+    if (input.imageFileId !== undefined) {
+      if (input.imageFileId === null) {
+        data.imageFileId = null;
+      } else if (input.imageFileId !== before?.imageFileId) {
+        const actor = requestContext.get()?.actor?.id;
+        const file = await this.documents.claim(
+          input.imageFileId,
+          actor ?? '',
+          FilePurpose.MARKETING_IMAGE,
+          tx,
+        );
+        data.imageFileId = file.id;
+      }
+    }
+
+    const finalValue = <T>(key: keyof typeof data, current: T | null) =>
+      (data[key] === undefined ? current : data[key]) as T | null;
+    const startsAt = finalValue(
+      'startsAt',
+      before?.startsAt ?? null,
+    ) as Date | null;
+    const endsAt = finalValue('endsAt', before?.endsAt ?? null) as Date | null;
+    if (startsAt && endsAt && endsAt <= startsAt) {
+      issues.push({ field: 'endsAt', issue: 'Must be after the start.' });
+    }
+    if (published) {
+      for (const [field, current] of [
+        ['imageFileId', before?.imageFileId],
+        ['ctaLabel', before?.ctaLabel],
+        ['ctaPath', before?.ctaPath],
+      ] as const) {
+        if (!finalValue(field, current ?? null)) {
+          issues.push({
+            field,
+            issue: 'Required to publish an offer.',
+          });
+        }
+      }
+    }
+    if (issues.length > 0) {
+      throw new AppException(
+        'VALIDATION_ERROR',
+        'The request is not valid.',
+        HttpStatus.BAD_REQUEST,
+        issues,
+      );
+    }
+    return data;
+  }
+
+  /** Deletes a replaced or removed picture once the change has committed. */
+  private async dropImage(fileId: string | null | undefined): Promise<void> {
+    if (!fileId) return;
+    try {
+      await this.documents.remove(fileId);
+    } catch {
+      this.logger.warn('Could not delete an unused offer image.');
+    }
+  }
+
+  async create(
+    kind: ManagedKind,
+    input: ItemInput,
+  ): Promise<ContentItemWithCode> {
     return this.prisma.$transaction(async (tx) => {
+      const extra =
+        kind === 'OFFER'
+          ? await this.offerData(tx, input, null, input.published === true)
+          : {};
       const item = await tx.contentItem.create({
+        include: { promotion: { select: { code: true } } },
         data: {
+          ...(extra as Prisma.ContentItemUncheckedCreateInput),
           kind,
           slug: slugFrom(input.title ?? ''),
           title: input.title ?? '',
@@ -101,16 +246,22 @@ export class AdminContentService {
     kind: ManagedKind,
     id: string,
     input: ItemInput,
-  ): Promise<ContentItem> {
-    return this.prisma.$transaction(async (tx) => {
+  ): Promise<ContentItemWithCode> {
+    const { item, before } = await this.prisma.$transaction(async (tx) => {
       const before = await tx.contentItem.findFirst({ where: { id, kind } });
       if (!before) throw notFound('Entry');
       let publishedAt = before.publishedAt;
       if (input.published === true && !publishedAt) publishedAt = new Date();
       if (input.published === false) publishedAt = null;
+      const extra =
+        kind === 'OFFER'
+          ? await this.offerData(tx, input, before, publishedAt !== null)
+          : {};
       const item = await tx.contentItem.update({
         where: { id },
+        include: { promotion: { select: { code: true } } },
         data: {
+          ...extra,
           title: input.title,
           body: input.body,
           region:
@@ -131,12 +282,16 @@ export class AdminContentService {
         },
         tx,
       );
-      return item;
+      return { item, before };
     });
+    if (before.imageFileId && before.imageFileId !== item.imageFileId) {
+      await this.dropImage(before.imageFileId);
+    }
+    return item;
   }
 
   async remove(kind: ManagedKind, id: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    const imageFileId = await this.prisma.$transaction(async (tx) => {
       const before = await tx.contentItem.findFirst({ where: { id, kind } });
       if (!before) throw notFound('Entry');
       await tx.contentItem.delete({ where: { id } });
@@ -149,7 +304,9 @@ export class AdminContentService {
         },
         tx,
       );
+      return before.imageFileId;
     });
+    await this.dropImage(imageFileId);
   }
 
   // Policies --------------------------------------------------------------

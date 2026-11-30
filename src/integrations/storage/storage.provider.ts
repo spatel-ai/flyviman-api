@@ -1,3 +1,5 @@
+import type { Readable } from 'node:stream';
+
 export interface SignedUpload {
   url: string;
   method: 'PUT';
@@ -34,6 +36,9 @@ export abstract class StorageProvider {
 
   /** `null` when nothing has been uploaded under the key. */
   abstract stat(key: string): Promise<StoredObject | null>;
+
+  /** The object's bytes, or `null` when nothing is stored under the key. */
+  abstract read(key: string): Promise<Readable | null>;
 
   abstract delete(key: string): Promise<void>;
 }

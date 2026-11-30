@@ -30,14 +30,18 @@ import {
   AdminPolicyResponseDto,
   ContentItemResponseDto,
   CreateContentItemDto,
+  CreateOfferDto,
   NotificationTemplateResponseDto,
   PublishPolicyDto,
   UpdateContentItemDto,
   UpdateNotificationTemplateDto,
+  UpdateOfferDto,
 } from './dto/admin-content.dto.js';
 import { PolicySlugPipe, TemplateKeyPipe } from './content-params.js';
 
-function toItem(item: ContentItem): ContentItemResponseDto {
+function toItem(
+  item: ContentItem & { promotion?: { code: string } | null },
+): ContentItemResponseDto {
   return {
     id: item.id,
     slug: item.slug,
@@ -47,6 +51,12 @@ function toItem(item: ContentItem): ContentItemResponseDto {
     sortOrder: item.sortOrder,
     publishedAt: item.publishedAt?.toISOString() ?? null,
     updatedAt: item.updatedAt.toISOString(),
+    imageFileId: item.imageFileId,
+    ctaLabel: item.ctaLabel,
+    ctaPath: item.ctaPath,
+    promoCode: item.promotion?.code ?? null,
+    startsAt: item.startsAt?.toISOString() ?? null,
+    endsAt: item.endsAt?.toISOString() ?? null,
   };
 }
 
@@ -114,6 +124,65 @@ export class AdminBannersController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @Roles(...ADMIN)
   @ApiOperation({ summary: 'Delete a banner', description: 'Audited.' })
+  @ApiNoContentResponse()
+  async remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    await this.content.remove(this.kind, id);
+  }
+}
+
+@ApiTags('admin: content')
+@ApiCookieAuth()
+@Controller('admin/content/offers')
+export class AdminOffersController {
+  private readonly kind: ManagedKind = 'OFFER';
+
+  constructor(private readonly content: AdminContentService) {}
+
+  @Get()
+  @Roles(...ADMIN)
+  @ApiOperation({
+    summary: 'List offers',
+    description: 'Drafts and published, in display order.',
+  })
+  @ApiOkResponse({ type: [ContentItemResponseDto] })
+  async list() {
+    return (await this.content.list(this.kind)).map(toItem);
+  }
+
+  @Post()
+  @Roles(...ADMIN)
+  @ApiOperation({
+    summary: 'Create an offer',
+    description:
+      'A draft unless `published` is true. Upload the picture first (`POST /documents/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` must be an existing promotion (400 otherwise). Publishing needs a picture, button label and path. Audited.',
+  })
+  @ApiCreatedResponse({ type: ContentItemResponseDto })
+  async create(@Body() body: CreateOfferDto) {
+    return toItem(await this.content.create(this.kind, body));
+  }
+
+  @Patch(':id')
+  @Roles(...ADMIN)
+  @ApiOperation({
+    summary: 'Change, publish or unpublish an offer',
+    description:
+      'A replaced picture is deleted. Send `null` to clear an optional field. Audited with the values before and after.',
+  })
+  @ApiOkResponse({ type: ContentItemResponseDto })
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateOfferDto,
+  ) {
+    return toItem(await this.content.update(this.kind, id, body));
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Roles(...ADMIN)
+  @ApiOperation({
+    summary: 'Delete an offer',
+    description: 'Also deletes its picture. Audited.',
+  })
   @ApiNoContentResponse()
   async remove(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
     await this.content.remove(this.kind, id);
