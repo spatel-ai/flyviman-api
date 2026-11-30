@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type APIRequestContext, expect, test } from '@playwright/test';
+
+type Playwright = {
+  request: {
+    newContext(options: { baseURL?: string }): Promise<APIRequestContext>;
+  };
+};
 import { uploadJpeg } from './support/data.js';
 import { withPrisma } from './support/db.js';
 import { csrfHeaders, signIn } from './support/session.js';
@@ -10,7 +16,7 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 const DAY = 86_400_000;
 
 async function as(
-  playwright: import('@playwright/test').Playwright,
+  playwright: Playwright,
   baseURL: string | undefined,
   account: 'ops' | 'finance' | 'operatorAdmin',
 ) {
@@ -317,6 +323,13 @@ test.describe('offers', () => {
     expect(audit.map((row) => row.action)).toEqual(
       expect.arrayContaining(['content.offer.create', 'content.offer.update']),
     );
+
+    // A picture already attached to an offer cannot be attached again.
+    const reuse = await ops.post('admin/content/offers', {
+      headers,
+      data: { title: 'x', body: 'y', imageFileId: second },
+    });
+    expect(reuse.status()).toBe(422);
 
     const finance = await as(playwright, baseURL, 'finance');
     const fHeaders = await csrfHeaders(finance);

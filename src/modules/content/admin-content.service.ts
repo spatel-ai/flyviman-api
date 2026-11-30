@@ -207,7 +207,31 @@ export class AdminContentService {
     }
   }
 
+  /** A picture can belong to one offer only: a lost race is a 409, not a 500. */
+  private async guardImageUnique<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') {
+        throw new AppException(
+          'CONFLICT',
+          'This picture is already used by another offer. Upload it again.',
+          HttpStatus.CONFLICT,
+          [{ field: 'imageFileId', issue: 'already used by another offer' }],
+        );
+      }
+      throw error;
+    }
+  }
+
   async create(
+    kind: ManagedKind,
+    input: ItemInput,
+  ): Promise<ContentItemWithCode> {
+    return this.guardImageUnique(() => this.createItem(kind, input));
+  }
+
+  private createItem(
     kind: ManagedKind,
     input: ItemInput,
   ): Promise<ContentItemWithCode> {
@@ -247,43 +271,45 @@ export class AdminContentService {
     id: string,
     input: ItemInput,
   ): Promise<ContentItemWithCode> {
-    const { item, before } = await this.prisma.$transaction(async (tx) => {
-      const before = await tx.contentItem.findFirst({ where: { id, kind } });
-      if (!before) throw notFound('Entry');
-      let publishedAt = before.publishedAt;
-      if (input.published === true && !publishedAt) publishedAt = new Date();
-      if (input.published === false) publishedAt = null;
-      const extra =
-        kind === 'OFFER'
-          ? await this.offerData(tx, input, before, publishedAt !== null)
-          : {};
-      const item = await tx.contentItem.update({
-        where: { id },
-        include: { promotion: { select: { code: true } } },
-        data: {
-          ...extra,
-          title: input.title,
-          body: input.body,
-          region:
-            input.region === undefined
-              ? undefined
-              : input.region?.trim().toUpperCase() || null,
-          sortOrder: input.sortOrder,
-          publishedAt,
-        },
-      });
-      await this.audit.record(
-        {
-          action: `content.${kind.toLowerCase()}.update`,
-          entityType: 'ContentItem',
-          entityId: id,
-          before: snapshot(before),
-          after: snapshot(item),
-        },
-        tx,
-      );
-      return { item, before };
-    });
+    const { item, before } = await this.guardImageUnique(() =>
+      this.prisma.$transaction(async (tx) => {
+        const before = await tx.contentItem.findFirst({ where: { id, kind } });
+        if (!before) throw notFound('Entry');
+        let publishedAt = before.publishedAt;
+        if (input.published === true && !publishedAt) publishedAt = new Date();
+        if (input.published === false) publishedAt = null;
+        const extra =
+          kind === 'OFFER'
+            ? await this.offerData(tx, input, before, publishedAt !== null)
+            : {};
+        const item = await tx.contentItem.update({
+          where: { id },
+          include: { promotion: { select: { code: true } } },
+          data: {
+            ...extra,
+            title: input.title,
+            body: input.body,
+            region:
+              input.region === undefined
+                ? undefined
+                : input.region?.trim().toUpperCase() || null,
+            sortOrder: input.sortOrder,
+            publishedAt,
+          },
+        });
+        await this.audit.record(
+          {
+            action: `content.${kind.toLowerCase()}.update`,
+            entityType: 'ContentItem',
+            entityId: id,
+            before: snapshot(before),
+            after: snapshot(item),
+          },
+          tx,
+        );
+        return { item, before };
+      }),
+    );
     if (before.imageFileId && before.imageFileId !== item.imageFileId) {
       await this.dropImage(before.imageFileId);
     }

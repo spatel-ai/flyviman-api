@@ -126,7 +126,9 @@ export class ContentService {
     });
     const present = await Promise.all(
       items.map((item) =>
-        item.imageFile ? this.storage.stat(item.imageFile.storageKey) : null,
+        item.imageFile
+          ? this.storage.stat(item.imageFile.storageKey)
+          : Promise.resolve(null),
       ),
     );
     return items
@@ -158,8 +160,8 @@ export class ContentService {
         id: fileId,
         purpose: FilePurpose.MARKETING_IMAGE,
         uploadedAt: { not: null },
-        contentItems: {
-          some: {
+        contentItem: {
+          is: {
             kind: ContentKind.OFFER,
             publishedAt: { not: null, lte: now },
             AND: [
