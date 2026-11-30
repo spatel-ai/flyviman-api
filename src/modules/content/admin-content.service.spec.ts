@@ -204,6 +204,33 @@ describe('offer fields', () => {
     expect(result?.fields).toEqual(['imageFileId', 'ctaLabel', 'ctaPath']);
   });
 
+  it('refuses an artwork the site does not draw', async () => {
+    const result = await issues({ title: 'a', body: 'b', artwork: 'sunset' });
+    expect(result).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      fields: ['artwork'],
+    });
+  });
+
+  it('publishes with an artwork and no picture', async () => {
+    const { tx, service } = offers();
+    await as('SUPER_ADMIN', () =>
+      service.create('OFFER', {
+        title: 'a',
+        body: 'b',
+        artwork: 'coast',
+        ctaLabel: 'Go',
+        ctaPath: '/search',
+        published: true,
+      }),
+    ).catch(() => undefined); // the audit stub is empty; validation passed
+    expect(tx.contentItem.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ artwork: 'coast' }),
+      }),
+    );
+  });
+
   it.each(['OPS', null] as const)(
     'refuses a promotion code from %s with 403, before looking it up',
     async (role) => {

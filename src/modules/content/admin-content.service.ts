@@ -17,6 +17,7 @@ import {
   DEFAULT_TEMPLATES,
   placeholdersOf,
 } from '../notifications/templates.js';
+import { OFFER_ARTWORKS } from './offer-artwork.js';
 import { isOfferPath } from './offer-path.js';
 
 export type ManagedKind = 'BANNER' | 'FAQ' | 'OFFER';
@@ -29,6 +30,7 @@ export interface ItemInput {
   published?: boolean;
   // Offers only.
   imageFileId?: string | null;
+  artwork?: string | null;
   ctaLabel?: string | null;
   ctaPath?: string | null;
   promoCode?: string | null;
@@ -66,6 +68,7 @@ function snapshot(item: ContentItemWithCode) {
     sortOrder: item.sortOrder,
     published: item.publishedAt !== null,
     imageFileId: item.imageFileId,
+    artwork: item.artwork,
     ctaLabel: item.ctaLabel,
     ctaPath: item.ctaPath,
     promotionId: item.promotionId,
@@ -146,6 +149,18 @@ export class AdminContentService {
         });
       }
     }
+    if (input.artwork !== undefined) {
+      if (
+        input.artwork !== null &&
+        !(OFFER_ARTWORKS as readonly string[]).includes(input.artwork)
+      ) {
+        issues.push({
+          field: 'artwork',
+          issue: `Use one of: ${OFFER_ARTWORKS.join(', ')}.`,
+        });
+      }
+      data.artwork = input.artwork;
+    }
     if (input.ctaLabel !== undefined) data.ctaLabel = input.ctaLabel;
     if (input.ctaPath !== undefined) {
       if (input.ctaPath !== null && !isOfferPath(input.ctaPath)) {
@@ -221,8 +236,17 @@ export class AdminContentService {
       issues.push({ field: 'endsAt', issue: 'Must be after the start.' });
     }
     if (published) {
+      // A picture or a built-in artwork; either one lets it publish.
+      if (
+        !finalValue('imageFileId', before?.imageFileId ?? null) &&
+        !finalValue('artwork', before?.artwork ?? null)
+      ) {
+        issues.push({
+          field: 'imageFileId',
+          issue: 'A picture or an artwork is required to publish an offer.',
+        });
+      }
       for (const [field, current] of [
-        ['imageFileId', before?.imageFileId],
         ['ctaLabel', before?.ctaLabel],
         ['ctaPath', before?.ctaPath],
       ] as const) {
