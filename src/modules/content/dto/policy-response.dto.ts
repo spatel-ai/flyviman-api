@@ -68,6 +68,14 @@ export class PublicOfferResponseDto {
   })
   promoEndsAt: string | null;
 
+  @ApiProperty({
+    format: 'date-time',
+    nullable: true,
+    type: String,
+    description: 'When the offer itself ends, if it has an end date.',
+  })
+  endsAt: string | null;
+
   @ApiProperty()
   order: number;
 }

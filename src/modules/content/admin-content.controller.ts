@@ -21,6 +21,7 @@ import {
 } from '@nestjs/swagger';
 import type { ContentItem } from '../../generated/prisma/client.js';
 import { Role } from '../../generated/prisma/enums.js';
+import { requestContext } from '../../common/context/request-context.js';
 import { Roles } from '../auth/auth.decorators.js';
 import {
   AdminContentService,
@@ -59,6 +60,18 @@ function toItem(
     endsAt: item.endsAt?.toISOString() ?? null,
   };
 }
+
+/** Operations cannot see promotions, so an offer's linked code is for a super administrator only. */
+function toOffer(
+  item: ContentItem & { promotion?: { code: string } | null },
+  role: Role | undefined,
+): ContentItemResponseDto {
+  const view = toItem(item);
+  return role === Role.SUPER_ADMIN ? view : { ...view, promoCode: null };
+}
+
+/** The caller's role, read before any await (the request context can be lost after one). */
+const callerRole = () => requestContext.get()?.actor?.role;
 
 function toPolicy(
   item: ContentItem,
@@ -146,7 +159,10 @@ export class AdminOffersController {
   })
   @ApiOkResponse({ type: [ContentItemResponseDto] })
   async list() {
-    return (await this.content.list(this.kind)).map(toItem);
+    const role = callerRole();
+    return (await this.content.list(this.kind)).map((item) =>
+      toOffer(item, role),
+    );
   }
 
   @Post()
@@ -154,11 +170,12 @@ export class AdminOffersController {
   @ApiOperation({
     summary: 'Create an offer',
     description:
-      'A draft unless `published` is true. Upload the picture first (`POST /documents/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.',
+      'A draft unless `published` is true. Upload the picture first (`POST /uploads/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.',
   })
   @ApiCreatedResponse({ type: ContentItemResponseDto })
   async create(@Body() body: CreateOfferDto) {
-    return toItem(await this.content.create(this.kind, body));
+    const role = callerRole();
+    return toOffer(await this.content.create(this.kind, body), role);
   }
 
   @Patch(':id')
@@ -173,7 +190,8 @@ export class AdminOffersController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateOfferDto,
   ) {
-    return toItem(await this.content.update(this.kind, id, body));
+    const role = callerRole();
+    return toOffer(await this.content.update(this.kind, id, body), role);
   }
 
   @Delete(':id')

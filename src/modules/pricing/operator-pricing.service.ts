@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { indiaDateTime } from '../../common/india-date.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
@@ -536,7 +537,7 @@ export class OperatorPricingService {
       const origin = this.config.getOrThrow<string>('WEB_ORIGIN');
       const variables = {
         what: subject.what,
-        date: new Date().toISOString(),
+        date: indiaDateTime(new Date()),
         reason,
         href: subject.href,
         link: `${origin}${subject.href}`,

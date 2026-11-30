@@ -1068,7 +1068,7 @@
         ]
       },
       "post": {
-        "description": "A draft unless `published` is true. Upload the picture first (`POST /documents/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.",
+        "description": "A draft unless `published` is true. Upload the picture first (`POST /uploads/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.",
         "operationId": "AdminOffersController_create",
         "parameters": [],
         "requestBody": {
@@ -11478,6 +11478,12 @@
             "nullable": true,
             "description": "When the promotion ends, if the offer shows a code."
           },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the offer itself ends, if it has an end date."
+          },
           "order": {
             "type": "number"
           }
@@ -11491,6 +11497,7 @@
           "imageUrl",
           "promoCode",
           "promoEndsAt",
+          "endsAt",
           "order"
         ]
       },

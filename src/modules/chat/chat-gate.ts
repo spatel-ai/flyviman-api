@@ -1,3 +1,4 @@
+import { statesAnAmount } from '../../common/amount-like.js';
 import type {
   AssistantActionKind,
   AssistantReply,
@@ -30,25 +31,9 @@ export const FALLBACK_ACTIONS: ChatAction[] = [toAction('SEARCH')];
 /** A link: a scheme, `www.`, `//`, a common ending, or any host with a path. */
 const URL_LIKE =
   /https?:|www\.|\/\/|\b[a-z0-9-]+\.(?:com|net|org|io|in|co|app|dev|ai|me|ly|xyz|info)\b|\b[a-z0-9-]+\.[a-z]{2,24}\//i;
-/** Number words, for amounts written out ("two and a half crore"). */
-const NUMBER_WORD =
-  '(?:a|few|several|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
-const AMOUNT_LIKE = new RegExp(
-  [
-    '[₹$€£]',
-    // A number word, up to three more words, then lakh or crore.
-    `\\b${NUMBER_WORD}(?:[\\s-]+[a-z]+){0,3}?[\\s-]+(?:lakhs?|lacs?|crores?)\\b`,
-    '\\b(?:rs|inr|usd|eur|gbp|rupees?|dollars?|euros?)\\b',
-    '\\d[\\d,.]*\\s*(?:lakhs?|lacs?|crores?|cr|k|m|mn|thousand|million)\\b',
-    '\\d{1,3}(?:,\\d{2,3})+',
-    '\\d{4,}',
-  ].join('|'),
-  'i',
-);
-
 /** True when the reply names a link or an amount. */
 export function breaksTheRules(text: string): boolean {
-  return URL_LIKE.test(text) || AMOUNT_LIKE.test(text);
+  return URL_LIKE.test(text) || statesAnAmount(text);
 }
 
 /**

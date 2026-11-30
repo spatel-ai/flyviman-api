@@ -54,7 +54,10 @@ async function createOffer(
   const response = await ops.post('admin/content/offers', {
     headers: await csrfHeaders(ops),
     data: {
-      title: `Offer ${randomUUID().slice(0, 8)}`,
+      // Letters only: a run of digits reads as an amount and is refused.
+      title: `Offer ${randomUUID()
+        .slice(0, 8)
+        .replace(/\d/g, (d) => 'abcdefghij'[Number(d)])}`,
       body: 'Fly the winter routes.',
       ctaLabel: 'Search charters',
       ctaPath: '/search?category=CHARTER',
@@ -102,6 +105,46 @@ async function makePromotion(endedAt: Date | null) {
 }
 
 test.describe('offers', () => {
+  test('an offer cannot state a price, but a percentage is fine', async ({
+    playwright,
+    baseURL,
+  }) => {
+    const ops = await as(playwright, baseURL, 'ops');
+    const refused = await ops.post('admin/content/offers', {
+      headers: await csrfHeaders(ops),
+      data: { title: 'Charters from ₹4,50,000', body: 'Fly.' },
+    });
+    expect(refused.status()).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain(
+      'Offers cannot state a price; link to search instead',
+    );
+    const ok = await createOffer(ops, { title: 'Winter: 10% off charters' });
+    await removeOffer(ops, ok.id);
+  });
+
+  test('operations see no promotion code in the admin offer list', async ({
+    playwright,
+    baseURL,
+  }) => {
+    const admin = await as(playwright, baseURL, 'superAdmin');
+    const code = await makePromotion(null);
+    const offer = await createOffer(admin, { promoCode: code });
+    try {
+      const ops = await as(playwright, baseURL, 'ops');
+      const row = async (who: APIRequestContext) =>
+        (
+          (await (await who.get('admin/content/offers')).json()).data as {
+            id: string;
+            promoCode: string | null;
+          }[]
+        ).find((o) => o.id === offer.id);
+      expect((await row(ops))?.promoCode).toBeNull();
+      expect((await row(admin))?.promoCode).toBe(code);
+    } finally {
+      await removeOffer(admin, offer.id);
+    }
+  });
+
   test('a live offer is listed with its picture; the picture route sends cache headers', async ({
     playwright,
     baseURL,
@@ -120,6 +163,7 @@ test.describe('offers', () => {
         'body',
         'ctaLabel',
         'ctaPath',
+        'endsAt',
         'id',
         'imageUrl',
         'order',
@@ -267,7 +311,15 @@ test.describe('offers', () => {
         data: { title: 'Retitled' },
       });
       expect(retitled.status()).toBe(200);
-      expect((await retitled.json()).data.promoCode).toBe(live);
+      // Operations never see the code, but the link is kept.
+      expect((await retitled.json()).data.promoCode).toBeNull();
+      const kept = await withPrisma((prisma) =>
+        prisma.contentItem.findUniqueOrThrow({
+          where: { id: offer.id },
+          include: { promotion: { select: { code: true } } },
+        }),
+      );
+      expect(kept.promotion?.code).toBe(live);
 
       const unlinked = await admin.patch(`admin/content/offers/${offer.id}`, {
         headers,

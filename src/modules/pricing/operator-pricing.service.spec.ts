@@ -137,7 +137,9 @@ describe('OperatorPricingService, changes made by Flyviman', () => {
       });
       expect(input.variables).toEqual({
         what: 'the rates of VT-ABC',
-        date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        date: expect.stringMatching(
+          /^\d{1,2} \w{3} \d{4}, \d{1,2}:\d{2} [ap]m IST$/,
+        ),
         reason: REASON,
         href: `/operator/aircraft/${AIRCRAFT_ID}`,
         link: `https://flyviman.test/operator/aircraft/${AIRCRAFT_ID}`,

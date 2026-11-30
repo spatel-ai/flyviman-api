@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { statesAnAmount } from '../../common/amount-like.js';
 import { requestContext } from '../../common/context/request-context.js';
 import { AppException } from '../../common/errors/app.exception.js';
 import type { ContentItem, Prisma } from '../../generated/prisma/client.js';
@@ -135,6 +136,15 @@ export class AdminContentService {
         field: 'body',
         issue: `An offer is one line, up to ${OFFER_BODY_MAX} characters.`,
       });
+    }
+    for (const field of ['title', 'body'] as const) {
+      const text = input[field];
+      if (text !== undefined && statesAnAmount(text)) {
+        issues.push({
+          field,
+          issue: 'Offers cannot state a price; link to search instead',
+        });
+      }
     }
     if (input.ctaLabel !== undefined) data.ctaLabel = input.ctaLabel;
     if (input.ctaPath !== undefined) {

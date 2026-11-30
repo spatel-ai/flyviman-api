@@ -28,6 +28,7 @@ export interface PublicOffer {
   imageUrl: string;
   promoCode: string | null;
   promoEndsAt: string | null;
+  endsAt: string | null;
   order: number;
 }
 
@@ -143,6 +144,7 @@ export class ContentService {
         imageUrl: `/api/v1/content/offer-images/${item.imageFileId}`,
         promoCode: item.promotion?.code ?? null,
         promoEndsAt: item.promotion?.endsAt.toISOString() ?? null,
+        endsAt: item.endsAt?.toISOString() ?? null,
         order: item.sortOrder,
       }));
   }
