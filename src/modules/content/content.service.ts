@@ -25,7 +25,8 @@ export interface PublicOffer {
   body: string;
   ctaLabel: string;
   ctaPath: string;
-  imageUrl: string;
+  imageUrl: string | null;
+  artwork: string | null;
   promoCode: string | null;
   promoEndsAt: string | null;
   endsAt: string | null;
@@ -95,8 +96,14 @@ export class ContentService {
       where: {
         kind: ContentKind.OFFER,
         publishedAt: { not: null, lte: now },
-        imageFileId: { not: null },
-        imageFile: { is: { uploadedAt: { not: null } } },
+        // A picture (checked in storage below) or a built-in artwork.
+        OR: [
+          {
+            imageFileId: { not: null },
+            imageFile: { is: { uploadedAt: { not: null } } },
+          },
+          { artwork: { not: null } },
+        ],
         ctaLabel: { not: null },
         ctaPath: { not: null },
         AND: [
@@ -133,15 +140,19 @@ export class ContentService {
       ),
     );
     return items
-      .filter((_, index) => present[index])
+      .map((item, index) => ({ item, hasPicture: Boolean(present[index]) }))
+      .filter(({ item, hasPicture }) => hasPicture || item.artwork !== null)
       .slice(0, OFFER_LIMIT)
-      .map((item) => ({
+      .map(({ item, hasPicture }) => ({
         id: item.id,
         title: item.title,
         body: item.body,
         ctaLabel: item.ctaLabel ?? '',
         ctaPath: item.ctaPath ?? '/',
-        imageUrl: `/api/v1/content/offer-images/${item.imageFileId}`,
+        imageUrl: hasPicture
+          ? `/api/v1/content/offer-images/${item.imageFileId}`
+          : null,
+        artwork: item.artwork,
         promoCode: item.promotion?.code ?? null,
         promoEndsAt: item.promotion?.endsAt.toISOString() ?? null,
         endsAt: item.endsAt?.toISOString() ?? null,

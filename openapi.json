@@ -696,7 +696,7 @@
     },
     "/api/v1/content/offers": {
       "get": {
-        "description": "Published offers inside their start and end dates, whose promotion (if any) is still running and whose picture exists. In display order. `imageUrl` is a path on this API. Cacheable for a minute.",
+        "description": "Published offers inside their start and end dates, whose promotion (if any) is still running and that have a picture in storage or a built-in `artwork` (a missing picture falls back to the artwork, else the offer is hidden). In display order. `imageUrl` is a path on this API. Cacheable for a minute.",
         "operationId": "ContentController_offers",
         "parameters": [],
         "responses": {
@@ -1068,7 +1068,7 @@
         ]
       },
       "post": {
-        "description": "A draft unless `published` is true. Upload the picture first (`POST /uploads/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.",
+        "description": "A draft unless `published` is true. Upload the picture first (`POST /uploads/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Or send `artwork` (coast, mountains, empty-leg or skyline) for a built-in illustration; the picture wins when both are set. Publishing needs a picture or an artwork, a button label and a path. Audited.",
         "operationId": "AdminOffersController_create",
         "parameters": [],
         "requestBody": {
@@ -11646,7 +11646,19 @@
           "imageUrl": {
             "type": "string",
             "example": "/api/v1/content/offer-images/6f0c...",
-            "description": "Path of the offer picture (public, cacheable)."
+            "nullable": true,
+            "description": "Path of the offer picture (public, cacheable); null when the offer has none or its file is missing."
+          },
+          "artwork": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "coast",
+              "mountains",
+              "empty-leg",
+              "skyline"
+            ],
+            "description": "Built-in illustration; the web app shows it when `imageUrl` is null."
           },
           "promoCode": {
             "type": "string",
@@ -11676,6 +11688,7 @@
           "ctaLabel",
           "ctaPath",
           "imageUrl",
+          "artwork",
           "promoCode",
           "promoEndsAt",
           "endsAt",
@@ -11723,6 +11736,17 @@
             "nullable": true,
             "description": "Offers only: the uploaded picture."
           },
+          "artwork": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "coast",
+              "mountains",
+              "empty-leg",
+              "skyline"
+            ],
+            "description": "Offers only: a built-in illustration, shown when there is no picture."
+          },
           "ctaLabel": {
             "type": "string",
             "nullable": true,
@@ -11759,6 +11783,7 @@
           "publishedAt",
           "updatedAt",
           "imageFileId",
+          "artwork",
           "ctaLabel",
           "ctaPath",
           "promoCode",
@@ -11852,7 +11877,16 @@
           "imageFileId": {
             "type": "string",
             "format": "uuid",
-            "description": "A published offer needs a picture, a button label and a button path; `body` is one line, up to 200 characters."
+            "description": "A published offer needs a picture or an artwork, a button label and a button path; `body` is one line, up to 200 characters."
+          },
+          "artwork": {
+            "type": "string",
+            "enum": [
+              "coast",
+              "mountains",
+              "empty-leg",
+              "skyline"
+            ]
           },
           "ctaLabel": {
             "type": "string",
@@ -11914,6 +11948,16 @@
             "type": "string",
             "nullable": true,
             "format": "uuid"
+          },
+          "artwork": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "coast",
+              "mountains",
+              "empty-leg",
+              "skyline"
+            ]
           },
           "ctaLabel": {
             "type": "string",

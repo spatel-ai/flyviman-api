@@ -53,6 +53,7 @@ function toItem(
     publishedAt: item.publishedAt?.toISOString() ?? null,
     updatedAt: item.updatedAt.toISOString(),
     imageFileId: item.imageFileId,
+    artwork: item.artwork,
     ctaLabel: item.ctaLabel,
     ctaPath: item.ctaPath,
     promoCode: item.promotion?.code ?? null,
@@ -170,7 +171,7 @@ export class AdminOffersController {
   @ApiOperation({
     summary: 'Create an offer',
     description:
-      'A draft unless `published` is true. Upload the picture first (`POST /uploads/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.',
+      'A draft unless `published` is true. Upload the picture first (`POST /uploads/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Or send `artwork` (coast, mountains, empty-leg or skyline) for a built-in illustration; the picture wins when both are set. Publishing needs a picture or an artwork, a button label and a path. Audited.',
   })
   @ApiCreatedResponse({ type: ContentItemResponseDto })
   async create(@Body() body: CreateOfferDto) {

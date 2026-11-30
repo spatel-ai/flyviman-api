@@ -835,6 +835,9 @@ model ContentItem {
   publishedAt DateTime?   @db.Timestamptz
   /// OFFER: the marketing image (StoredFile, purpose MARKETING_IMAGE).
   imageFileId String?     @unique @db.Uuid
+  /// OFFER: a built-in illustration (CHECK: coast, mountains, empty-leg,
+  /// skyline); shown when there is no picture.
+  artwork     String?     @db.VarChar(32)
   ctaLabel    String?     @db.VarChar(40)
   ctaPath     String?     @db.VarChar(200)
   /// OFFER: the promotion this offer advertises, if any.

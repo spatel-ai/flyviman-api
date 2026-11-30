@@ -70,7 +70,7 @@ export class ContentController {
   @ApiOperation({
     summary: 'Offers on show now',
     description:
-      'Published offers inside their start and end dates, whose promotion (if any) is still running and whose picture exists. In display order. `imageUrl` is a path on this API. Cacheable for a minute.',
+      'Published offers inside their start and end dates, whose promotion (if any) is still running and that have a picture in storage or a built-in `artwork` (a missing picture falls back to the artwork, else the offer is hidden). In display order. `imageUrl` is a path on this API. Cacheable for a minute.',
   })
   @ApiOkResponse({ type: [PublicOfferResponseDto] })
   offers(): Promise<PublicOfferResponseDto[]> {

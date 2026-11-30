@@ -20,6 +20,7 @@ import {
   WingType,
 } from './generated/prisma/enums.js';
 import { hashPassword } from './common/crypto/password.js';
+import { ensureDemoOffers } from './seed-offers-core.js';
 import { demoSeedRefusal } from './seed-demo-guard.js';
 import { emptyLegReference } from './common/reference.js';
 import type { StaffPermissions } from './modules/operators/operator-access.js';
@@ -386,7 +387,11 @@ try {
   );
   await user('ops@demo.flyviman.test', Role.OPS, hash);
   await user('finance@demo.flyviman.test', Role.FINANCE_ADMIN, hash);
-  await user('admin@demo.flyviman.test', Role.SUPER_ADMIN, hash);
+  const superAdmin = await user(
+    'admin@demo.flyviman.test',
+    Role.SUPER_ADMIN,
+    hash,
+  );
 
   const operator = await ensureOperator(opAdmin.id, opStaff.id);
   const made = [];
@@ -397,6 +402,7 @@ try {
   await ensureStaffPermissions(opStaff.id, [made[0].id, made[1].id]);
   await ensurePromotion();
   await ensureEmptyLeg(operator.id, made[0].id, opAdmin.id);
+  await ensureDemoOffers(prisma, superAdmin.id);
   console.log('demo data ready: see docs/testing/manual-test-guide.md');
 } finally {
   await prisma.$disconnect();

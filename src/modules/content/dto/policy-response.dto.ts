@@ -53,9 +53,21 @@ export class PublicOfferResponseDto {
 
   @ApiProperty({
     example: '/api/v1/content/offer-images/6f0c...',
-    description: 'Path of the offer picture (public, cacheable).',
+    nullable: true,
+    type: String,
+    description:
+      'Path of the offer picture (public, cacheable); null when the offer has none or its file is missing.',
   })
-  imageUrl: string;
+  imageUrl: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    enum: ['coast', 'mountains', 'empty-leg', 'skyline'],
+    description:
+      'Built-in illustration; the web app shows it when `imageUrl` is null.',
+  })
+  artwork: string | null;
 
   @ApiProperty({ nullable: true, type: String, example: 'WINTER10' })
   promoCode: string | null;

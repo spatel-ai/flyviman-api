@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -15,6 +16,7 @@ import {
 } from 'class-validator';
 import { OptionalNotNull } from '../../../common/dto/optional.js';
 import { IsPlainText } from '../../../common/validation/text.js';
+import { OFFER_ARTWORKS } from '../offer-artwork.js';
 import { NotificationChannel } from '../../../generated/prisma/enums.js';
 
 export class ContentItemResponseDto {
@@ -54,6 +56,15 @@ export class ContentItemResponseDto {
     description: 'Offers only: the uploaded picture.',
   })
   imageFileId: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    enum: OFFER_ARTWORKS,
+    description:
+      'Offers only: a built-in illustration, shown when there is no picture.',
+  })
+  artwork: string | null;
 
   @ApiProperty({ nullable: true, type: String, description: 'Offers only.' })
   ctaLabel: string | null;
@@ -271,13 +282,18 @@ export class UpdateNotificationTemplateDto {
 }
 
 const OFFER_FIELDS =
-  'A published offer needs a picture, a button label and a button path; `body` is one line, up to 200 characters.';
+  'A published offer needs a picture or an artwork, a button label and a button path; `body` is one line, up to 200 characters.';
 
 export class CreateOfferDto extends CreateContentItemDto {
   @ApiPropertyOptional({ format: 'uuid', description: OFFER_FIELDS })
   @IsOptional()
   @IsUUID()
   imageFileId?: string;
+
+  @ApiPropertyOptional({ enum: OFFER_ARTWORKS })
+  @IsOptional()
+  @IsIn(OFFER_ARTWORKS)
+  artwork?: string;
 
   @ApiPropertyOptional({ maxLength: 40, example: 'Search charters' })
   @IsOptional()
@@ -324,6 +340,11 @@ export class UpdateOfferDto extends UpdateContentItemDto {
   @IsOptional()
   @IsUUID()
   imageFileId?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, enum: OFFER_ARTWORKS })
+  @IsOptional()
+  @IsIn(OFFER_ARTWORKS)
+  artwork?: string | null;
 
   @ApiPropertyOptional({ nullable: true, type: String, maxLength: 40 })
   @IsOptional()

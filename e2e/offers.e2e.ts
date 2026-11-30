@@ -170,6 +170,7 @@ test.describe('offers', () => {
         (o: { id: string }) => o.id === offer.id,
       );
       expect(Object.keys(item).sort()).toEqual([
+        'artwork',
         'body',
         'ctaLabel',
         'ctaPath',
@@ -181,6 +182,7 @@ test.describe('offers', () => {
         'promoEndsAt',
         'title',
       ]);
+      expect(item.artwork).toBeNull();
       expect(item.promoCode).toBe(code);
       expect(item.promoEndsAt).not.toBeNull();
       expect(item.imageUrl).toBe(
@@ -372,6 +374,96 @@ test.describe('offers', () => {
         `content/offer-images/${offer.imageFileId}`,
       );
       expect(image.status()).toBe(404);
+    } finally {
+      await removeOffer(ops, offer.id);
+    }
+  });
+
+  test('an offer with an artwork only is listed without a picture; invalid artwork is refused', async ({
+    playwright,
+    baseURL,
+    request,
+  }) => {
+    const ops = await as(playwright, baseURL, 'ops');
+    const headers = await csrfHeaders(ops);
+    const base = {
+      title: 'Coast offer test',
+      body: 'Goa by private jet.',
+      ctaLabel: 'Plan a getaway',
+      ctaPath: '/search',
+    };
+    const bad = await ops.post('admin/content/offers', {
+      headers,
+      data: { ...base, artwork: 'sunset' },
+    });
+    expect(bad.status()).toBe(400);
+    // Published with neither a picture nor an artwork: refused.
+    const none = await ops.post('admin/content/offers', {
+      headers,
+      data: { ...base, published: true },
+    });
+    expect(none.status()).toBe(400);
+
+    const created = await ops.post('admin/content/offers', {
+      headers,
+      data: { ...base, artwork: 'coast', published: true },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const offer = (await created.json()).data;
+    expect(offer.artwork).toBe('coast');
+    expect(offer.imageFileId).toBeNull();
+    try {
+      const item = (
+        (await (await request.get('content/offers')).json()).data as {
+          id: string;
+          artwork: string | null;
+          imageUrl: string | null;
+        }[]
+      ).find((o) => o.id === offer.id);
+      expect(item).toMatchObject({ artwork: 'coast', imageUrl: null });
+
+      // Clearing the artwork of a published offer with no picture is refused.
+      const clear = await ops.patch(`admin/content/offers/${offer.id}`, {
+        headers,
+        data: { artwork: null },
+      });
+      expect(clear.status()).toBe(400);
+      const invalid = await ops.patch(`admin/content/offers/${offer.id}`, {
+        headers,
+        data: { artwork: 'mountains' },
+      });
+      expect(invalid.status()).toBe(200);
+      expect((await invalid.json()).data.artwork).toBe('mountains');
+    } finally {
+      await removeOffer(ops, offer.id);
+    }
+  });
+
+  test('an offer whose picture file is missing falls back to its artwork', async ({
+    playwright,
+    baseURL,
+    request,
+  }) => {
+    const ops = await as(playwright, baseURL, 'ops');
+    const offer = await createOffer(ops, { artwork: 'skyline' });
+    try {
+      const key = await withPrisma(
+        async (prisma) =>
+          (
+            await prisma.storedFile.findUniqueOrThrow({
+              where: { id: offer.imageFileId },
+            })
+          ).storageKey,
+      );
+      rmSync(resolve('.storage', key));
+      const item = (
+        (await (await request.get('content/offers')).json()).data as {
+          id: string;
+          artwork: string | null;
+          imageUrl: string | null;
+        }[]
+      ).find((o) => o.id === offer.id);
+      expect(item).toMatchObject({ artwork: 'skyline', imageUrl: null });
     } finally {
       await removeOffer(ops, offer.id);
     }
