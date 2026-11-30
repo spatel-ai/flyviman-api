@@ -385,25 +385,41 @@ describe('the engine’s short-notice step', () => {
     [1, 1.8],
     [0, 2],
   ])(
-    'an estimate %i days out carries factor %f on the operator subtotal',
+    'an estimate %i days out carries factor %f: an uplift for Flyviman, the operator’s figures unchanged',
     (days, factor) => {
+      const plain = run([RATE, COMMISSION, TAX], days);
       const result = run([RATE, COMMISSION, TAX, PLATFORM], days);
       expect(result.shortNoticeFactor).toBe(factor);
+      const uplift = Math.round(10_000_000 * (factor - 1));
       const line = lineOf(result, 'SHORT_NOTICE');
-      if (factor === 1) {
-        expect(line).toBeUndefined();
-        expect(result.baseMinor).toBe(10_000_000);
-      } else {
-        expect(line?.amountMinor).toBe(Math.round(10_000_000 * (factor - 1)));
-        expect(result.baseMinor).toBe(Math.round(10_000_000 * factor));
-      }
+      if (factor === 1) expect(line).toBeUndefined();
+      else expect(line?.amountMinor).toBe(uplift);
+      // The operator's subtotal, payable and commission do not move.
+      expect(result.baseMinor).toBe(plain.baseMinor);
+      expect(result.operatorPayableMinor).toBe(plain.operatorPayableMinor);
+      expect(lineOf(result, 'PLATFORM_FEE')).toEqual(
+        lineOf(plain, 'PLATFORM_FEE'),
+      );
+      // Flyviman's revenue and fees rise by the uplift; tax follows.
+      expect(result.platformRevenueMinor).toBe(
+        plain.platformRevenueMinor + uplift,
+      );
+      expect(result.feesMinor).toBe(plain.feesMinor + uplift);
+      expect(result.taxMinor).toBe(
+        Math.round((result.baseMinor + result.feesMinor) * 0.18),
+      );
       expect(sum(result)).toBe(result.totalMinor);
+      expect(
+        result.operatorPayableMinor +
+          result.platformRevenueMinor +
+          result.taxMinor,
+      ).toBe(result.totalMinor);
       // Recorded either way, so the calculation explains the price.
       expect(result.appliedRules.map((rule) => rule.id)).toContain(PLATFORM.id);
     },
   );
 
-  it('sits after the minimum charge and before commission and tax; the operator keeps it', () => {
+  it('is worked out on the subtotal after the minimum charge and kept by Flyviman beside the markup', () => {
     const result = run(
       [
         RATE,
@@ -418,19 +434,48 @@ describe('the engine’s short-notice step', () => {
     expect(codes).toEqual([
       'OPERATING',
       'MIN_CHARGE',
-      'SHORT_NOTICE',
       'PLATFORM_FEE',
+      'SHORT_NOTICE',
       'TAX',
     ]);
     expect(lineOf(result, 'SHORT_NOTICE')).toMatchObject({
       label: 'Short-notice adjustment (departs in 5 days)',
-      amountMinor: 4_800_000,
+      amountMinor: 4_800_000, // 40% of 12,000,000
     });
-    expect(result.baseMinor).toBe(16_800_000);
-    expect(lineOf(result, 'PLATFORM_FEE')?.amountMinor).toBe(1_680_000);
-    expect(result.operatorPayableMinor).toBe(16_800_000);
-    expect(result.platformRevenueMinor).toBe(1_680_000);
-    expect(result.taxMinor).toBe(3_326_400); // 18% of 18,480,000
+    expect(result.baseMinor).toBe(12_000_000);
+    expect(lineOf(result, 'PLATFORM_FEE')?.amountMinor).toBe(1_200_000);
+    expect(result.feesMinor).toBe(6_000_000);
+    expect(result.operatorPayableMinor).toBe(12_000_000);
+    expect(result.platformRevenueMinor).toBe(6_000_000);
+    expect(result.taxMinor).toBe(3_240_000); // 18% of 18,000,000
+    expect(result.totalMinor).toBe(21_240_000);
+    expect(sum(result)).toBe(result.totalMinor);
+  });
+
+  it('a deducted commission is as without the curve; the uplift is still Flyviman’s', () => {
+    const deducted = rule('COMMISSION', { percent: 10, mode: 'DEDUCTED' });
+    const result = run([RATE, deducted, TAX, PLATFORM], 5);
+    expect(result.operatorPayableMinor).toBe(9_000_000);
+    expect(result.platformRevenueMinor).toBe(5_000_000); // 1,000,000 + 4,000,000
+    expect(result.taxMinor).toBe(2_520_000); // 18% of 14,000,000
+    expect(
+      result.operatorPayableMinor +
+        result.platformRevenueMinor +
+        result.taxMinor,
+    ).toBe(result.totalMinor);
+  });
+
+  it('a discount is capped at Flyviman’s charges, the uplift included, as the markup is', () => {
+    const discount = rule('DISCOUNT', { name: 'Launch', percent: 50 });
+    // Without the curve: 50% of 11,000,000 offered, capped at the 1,000,000
+    // commission.
+    const plain = run([RATE, COMMISSION, TAX, discount], 0);
+    expect(lineOf(plain, 'DISCOUNT')?.amountMinor).toBe(-1_000_000);
+    // Same day, factor 2: 10,000,000 uplift; 50% of 21,000,000 fits.
+    const result = run([RATE, COMMISSION, TAX, discount, PLATFORM], 0);
+    expect(lineOf(result, 'DISCOUNT')?.amountMinor).toBe(-10_500_000);
+    expect(result.operatorPayableMinor).toBe(10_000_000);
+    expect(result.platformRevenueMinor).toBe(500_000);
     expect(sum(result)).toBe(result.totalMinor);
   });
 

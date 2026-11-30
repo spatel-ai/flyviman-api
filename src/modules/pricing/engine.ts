@@ -6,6 +6,7 @@ import type { PriceAssumption, PriceWarning } from './notes.js';
 import type { OperatorRate, ResolvedRules, RuleRow } from './rules.js';
 import {
   daysBeforeDeparture,
+  isAirAmbulanceCategory,
   shortNoticeFactor,
   shortNoticeLabel,
 } from './short-notice.js';
@@ -90,9 +91,9 @@ export const LINE_CODES = [
   'OTHER',
   'LANDING_HANDLING',
   'MIN_CHARGE',
-  'SHORT_NOTICE',
   'PLATFORM_FEE',
   'MARKUP',
+  'SHORT_NOTICE',
   'SERVICE_FEE',
   'DISCOUNT',
   'PROMOTION',
@@ -156,8 +157,9 @@ export interface EngineResult {
   operatorPayableMinor: number;
   platformRevenueMinor: number;
   /**
-   * The short-notice factor applied to the operator subtotal (CR-4); 1 when
-   * none applied.
+   * The short-notice factor (CR-4); 1 when none applied. The uplift,
+   * subtotal × (factor − 1), is Flyviman's, in `feesMinor` and platform
+   * revenue.
    */
   shortNoticeFactor: number;
   currency: 'INR';
@@ -864,31 +866,6 @@ function priceTrip(
     baseMinor = minCharge;
   }
 
-  // Short notice (CR-4): the operator subtotal rises as departure nears, so
-  // the operator keeps the uplift and Flyviman's charges and tax follow it.
-  // Never for air ambulance (rule 7).
-  let noticeFactor = 1;
-  if (!aircraft.category.startsWith('AIR_AMBULANCE')) {
-    const curve = use(rules.SHORT_NOTICE);
-    if (curve) {
-      const days = daysBeforeDeparture(input.now, input.departureAt);
-      const factor = shortNoticeFactor(curve, days);
-      // The factor has two decimals: (factor - 1) is a whole percent, so
-      // the one rounding rule applies.
-      const upliftMinor = percentOf(baseMinor, Math.round(factor * 100) - 100);
-      if (upliftMinor > 0) {
-        noticeFactor = factor;
-        breakdown.push({
-          code: 'SHORT_NOTICE',
-          label: shortNoticeLabel(days),
-          amountMinor: upliftMinor,
-          basis: `${factor}× the operator subtotal, ${days} days before departure (${rules.SHORT_NOTICE!.rule.scope.toLowerCase()} curve)`,
-        });
-        baseMinor += upliftMinor;
-      }
-    }
-  }
-
   // Flyviman's charges on the operator subtotal: commission, markup and a
   // service fee, then any discount (funded by Flyviman, so the operator's
   // payable never moves), then tax on what the customer pays before tax.
@@ -921,6 +898,32 @@ function priceTrip(
       basis: `${markup!.percent}% of the operator subtotal`,
     });
   }
+  // Short notice (CR-4): a share of the operator subtotal (after the
+  // minimum charge) by days before departure, kept by Flyviman beside the
+  // markup (owner, 2026-11-30): the operator's subtotal, payable and
+  // commission are as without it; discounts and tax treat it as the
+  // markup. Never for air ambulance (rule 7).
+  let noticeFactor = 1;
+  let shortNoticeMinor = 0;
+  const curve = isAirAmbulanceCategory(aircraft.category)
+    ? undefined
+    : use(rules.SHORT_NOTICE);
+  if (curve) {
+    const days = daysBeforeDeparture(input.now, input.departureAt);
+    const factor = shortNoticeFactor(curve, days);
+    // The factor has two decimals: (factor - 1) is a whole percent, so the
+    // one rounding rule applies.
+    shortNoticeMinor = percentOf(baseMinor, Math.round(factor * 100) - 100);
+    if (shortNoticeMinor > 0) {
+      noticeFactor = factor;
+      breakdown.push({
+        code: 'SHORT_NOTICE',
+        label: shortNoticeLabel(days),
+        amountMinor: shortNoticeMinor,
+        basis: `${Math.round(factor * 100) - 100}% of the operator subtotal (factor ${factor}), ${days} days before departure, ${rules.SHORT_NOTICE!.rule.scope.toLowerCase()} curve`,
+      });
+    }
+  }
   const serviceFeeMinor = use(rules.SERVICE_FEE)?.amountMinor ?? 0;
   if (serviceFeeMinor > 0) {
     breakdown.push({
@@ -930,12 +933,13 @@ function priceTrip(
       basis: 'Per trip',
     });
   }
-  feesMinor += markupMinor + serviceFeeMinor;
+  feesMinor += markupMinor + shortNoticeMinor + serviceFeeMinor;
 
   // Never more than Flyviman earns on the trip, so platform revenue never
   // goes below zero and the operator's payable never moves.
   const discount = use(rules.DISCOUNT);
-  const platformMinor = commissionMinor + markupMinor + serviceFeeMinor;
+  const platformMinor =
+    commissionMinor + markupMinor + shortNoticeMinor + serviceFeeMinor;
   const offeredMinor = discount
     ? percentOf(baseMinor + feesMinor, discount.percent)
     : 0;
@@ -1020,7 +1024,11 @@ function priceTrip(
           ? baseMinor - commissionMinor
           : baseMinor,
       platformRevenueMinor:
-        commissionMinor + markupMinor + serviceFeeMinor - discountsMinor,
+        commissionMinor +
+        markupMinor +
+        shortNoticeMinor +
+        serviceFeeMinor -
+        discountsMinor,
       shortNoticeFactor: noticeFactor,
       currency: 'INR',
       validUntil,

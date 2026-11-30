@@ -151,7 +151,7 @@ export class AdminOperatorPricingController {
     summary:
       "Set or remove one aircraft's short-notice curve (new rule version, audited)",
     description:
-      '`{ enabled, steps, reason }` sets the aircraft’s curve (`enabled: false` switches it off for this aircraft); `{ inherit: true, reason }` removes it, so the fleet curve, the category curve or the platform default applies. 404 for an unknown operator or an aircraft that is not its; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.',
+      '`{ enabled, steps, reason }` sets the aircraft’s curve (`enabled: false` switches it off for this aircraft); `{ inherit: true, reason }` removes it, so the fleet curve, the category curve or the platform default applies. 400 for an air ambulance aircraft, which is never priced for short notice (rule 7). 404 for an unknown operator or an aircraft that is not its; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.',
   })
   @ApiOkResponse({ type: ShortNoticeViewDto })
   setAircraftShortNotice(

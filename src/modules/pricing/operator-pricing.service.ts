@@ -37,7 +37,11 @@ import type {
 import { planRuleChanges } from './rule-changes.js';
 import { resolveShortNotice, type RuleConfigs, type RuleRow } from './rules.js';
 import { lockRuleKey } from './rule-lock.js';
-import { checkShortNotice, type ShortNoticeConfig } from './short-notice.js';
+import {
+  checkShortNotice,
+  isAirAmbulanceCategory,
+  type ShortNoticeConfig,
+} from './short-notice.js';
 
 const OPERATOR_TYPES = [
   PricingRuleType.MIN_BILLABLE_HOURS,
@@ -487,6 +491,16 @@ export class OperatorPricingService {
       adminAccess(operatorId),
       aircraftId,
     );
+    // Air ambulance is never priced for short notice (rule 7): a curve on
+    // one would be shown and never applied.
+    if (isAirAmbulanceCategory(aircraft.category)) {
+      throw new AppException(
+        'VALIDATION_ERROR',
+        'An air ambulance aircraft has no short-notice pricing.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'aircraftId', issue: 'is an air ambulance aircraft' }],
+      );
+    }
     const { reason, ...input } = dto;
     await this.writeShortNotice(
       actor,
@@ -571,14 +585,23 @@ export class OperatorPricingService {
       (row) => row.scope === PricingRuleScope.PLATFORM,
     );
     const off = { enabled: false, steps: [] };
+    // Air ambulance pays no short-notice adjustment (rule 7): nothing is in
+    // force for it, whatever the platform default says.
+    const exempt = isAirAmbulanceCategory(aircraft?.category ?? null);
     return {
       own: own ? storedCurve(own.config) : null,
-      effective: rule
+      effective: exempt
         ? {
-            ...storedCurve(rule.config),
-            source: rule.scope as ShortNoticeViewDto['effective']['source'],
+            ...off,
+            source: (rule?.scope ??
+              'PLATFORM') as ShortNoticeViewDto['effective']['source'],
           }
-        : { ...off, source: 'PLATFORM' },
+        : rule
+          ? {
+              ...storedCurve(rule.config),
+              source: rule.scope as ShortNoticeViewDto['effective']['source'],
+            }
+          : { ...off, source: 'PLATFORM' },
       masterEnabled,
       platformDefault: platform ? storedCurve(platform.config) : off,
     };

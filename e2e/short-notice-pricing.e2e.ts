@@ -6,13 +6,8 @@ import {
 } from '@playwright/test';
 import { registerOperator } from './support/data.js';
 import { withPrisma } from './support/db.js';
-import {
-  addAircraftDocument,
-  aircraftBody,
-  approvedOperator,
-  COMPANY,
-} from './support/fleet.js';
-import { inDays, listedJet, locationId, searchFor } from './support/pricing.js';
+import { aircraftBody, COMPANY } from './support/fleet.js';
+import { listedJet, searchFor } from './support/pricing.js';
 import { csrfHeaders, signIn } from './support/session.js';
 
 /**
@@ -110,15 +105,25 @@ async function priced(
   const stored = await withPrisma((prisma) =>
     prisma.priceCalculation.findFirstOrThrow({
       where: { searchId, aircraftId: trip.aircraftId },
-      select: { baseMinor: true, breakdown: true, appliedRules: true },
+      select: {
+        baseMinor: true,
+        breakdown: true,
+        appliedRules: true,
+        operatorPayableMinor: true,
+        platformRevenueMinor: true,
+        taxMinor: true,
+        totalMinor: true,
+      },
     }),
   );
   return { detail, stored };
 }
 
-/** Today's date in India, YYYY-MM-DD. */
-function indiaDate(date: Date): string {
-  return new Date(date.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+/** The stored calculation's short-notice line; customers never see it. */
+function upliftOf(result: Awaited<ReturnType<typeof priced>>) {
+  return (result.stored.breakdown as Line[]).find(
+    (line) => line.code === 'SHORT_NOTICE',
+  );
 }
 
 test.describe('short-notice curves set by Flyviman', () => {
@@ -144,14 +149,31 @@ test.describe('short-notice curves set by Flyviman', () => {
       platformDefault: { enabled: true, steps: DEFAULT_STEPS },
     });
 
-    // The default curve: the customer sees a labelled line inside 14 days.
+    // The default curve applies inside 14 days. The stored calculation
+    // keeps a labelled line; the customer sees it only inside Flying, never
+    // named (owner, 2026-11-30).
     const first = await priced(request, trip);
-    const line = first.detail.breakdown.find((l) => l.code === 'SHORT_NOTICE');
+    const line = upliftOf(first);
     expect(line?.label).toMatch(
       /^Short-notice adjustment \(departs in \d+ days\)$/,
     );
     expect(line!.amountMinor).toBeGreaterThan(0);
-    expect(JSON.stringify(first.detail.breakdown)).not.toContain('basis');
+    const shown = JSON.stringify(first.detail.breakdown);
+    expect(shown).not.toMatch(/SHORT_NOTICE|Short-notice|basis/);
+    const flyingStored = (first.stored.breakdown as Line[])
+      .filter((l) =>
+        [
+          'OPERATING',
+          'MIN_BILLABLE',
+          'POSITIONING',
+          'REPOSITIONING',
+          'SHORT_NOTICE',
+        ].includes(l.code),
+      )
+      .reduce((t, l) => t + l.amountMinor, 0);
+    expect(
+      first.detail.breakdown.find((l) => l.code === 'FLYING')?.amountMinor,
+    ).toBe(flyingStored);
     const sum = first.detail.breakdown.reduce((t, l) => t + l.amountMinor, 0);
     expect(sum).toBe(first.detail.price.amountMinor);
 
@@ -200,8 +222,23 @@ test.describe('short-notice curves set by Flyviman', () => {
     const second = await priced(request, trip);
     const stored = second.stored.breakdown as Line[];
     const uplift = stored.find((l) => l.code === 'SHORT_NOTICE')!.amountMinor;
-    const before = Number(second.stored.baseMinor) - uplift;
-    expect(Math.abs(uplift - before * 0.3)).toBeLessThanOrEqual(0.5);
+    // Flyviman keeps the uplift (owner, 2026-11-30): 30% of the operator
+    // subtotal, which, and the operator's payable, it leaves alone.
+    const subtotal = Number(second.stored.baseMinor);
+    expect(Math.abs(uplift - subtotal * 0.3)).toBeLessThanOrEqual(0.5);
+    expect(subtotal).toBe(Number(first.stored.baseMinor));
+    expect(second.stored.operatorPayableMinor).toBe(
+      first.stored.operatorPayableMinor,
+    );
+    const commission = stored.find((l) => l.code === 'PLATFORM_FEE')!;
+    expect(Number(second.stored.platformRevenueMinor)).toBe(
+      commission.amountMinor + uplift,
+    );
+    expect(
+      second.stored.operatorPayableMinor +
+        second.stored.platformRevenueMinor +
+        second.stored.taxMinor,
+    ).toBe(second.stored.totalMinor);
     expect(
       (second.stored.appliedRules as { type: string; scope: string }[]).find(
         (rule) => rule.type === 'SHORT_NOTICE',
@@ -221,9 +258,7 @@ test.describe('short-notice curves set by Flyviman', () => {
       effective: { enabled: false, source: 'AIRCRAFT' },
     });
     const third = await priced(request, trip);
-    expect(
-      third.detail.breakdown.find((l) => l.code === 'SHORT_NOTICE'),
-    ).toBeUndefined();
+    expect(upliftOf(third)).toBeUndefined();
     const inherited = await put(finance, path, {
       inherit: true,
       reason: REASON,
@@ -296,10 +331,7 @@ test.describe('short-notice curves set by Flyviman', () => {
       own: { enabled: false, steps: DEFAULT_STEPS },
       effective: { enabled: false, source: 'OPERATOR' },
     });
-    const { detail } = await priced(request, trip);
-    expect(
-      detail.breakdown.find((l) => l.code === 'SHORT_NOTICE'),
-    ).toBeUndefined();
+    expect(upliftOf(await priced(request, trip))).toBeUndefined();
 
     const aircraft = `admin/operators/${operatorId}/aircraft/${trip.aircraftId}/pricing/short-notice`;
     expect(
@@ -307,9 +339,7 @@ test.describe('short-notice curves set by Flyviman', () => {
     ).toMatchObject({ enabled: false, source: 'OPERATOR' });
     await put(admin, aircraft, { ...ONE_WEEK, reason: REASON });
     const again = await priced(request, trip);
-    expect(
-      again.detail.breakdown.find((l) => l.code === 'SHORT_NOTICE'),
-    ).toBeDefined();
+    expect(upliftOf(again)).toBeDefined();
     await admin.dispose();
   });
 
@@ -502,9 +532,7 @@ test.describe('platform and category curves', () => {
       reason: REASON,
     });
     const before = await priced(request, trip);
-    expect(
-      before.detail.breakdown.find((l) => l.code === 'SHORT_NOTICE'),
-    ).toBeDefined();
+    expect(upliftOf(before)).toBeDefined();
 
     try {
       const created = await finance.post('admin/pricing-rules', {
@@ -520,9 +548,7 @@ test.describe('platform and category curves', () => {
       expect(created.status()).toBe(201);
 
       const after = await priced(request, trip);
-      expect(
-        after.detail.breakdown.find((l) => l.code === 'SHORT_NOTICE'),
-      ).toBeUndefined();
+      expect(upliftOf(after)).toBeUndefined();
       expect(
         (after.stored.appliedRules as { type: string; scope: string }[]).find(
           (rule) => rule.type === 'SHORT_NOTICE',
@@ -542,107 +568,50 @@ test.describe('platform and category curves', () => {
   });
 });
 
-test.describe('fare calendar', () => {
-  test('daily estimates carry the default curve’s factor inside 14 days, none beyond', async ({
+test.describe('air ambulance (rule 7)', () => {
+  test('no curve can be set for an air ambulance category or aircraft', async ({
     request,
     playwright,
     baseURL,
   }) => {
-    // Chennai to Hyderabad: a route no other test offers, so the cheapest
-    // aircraft each day is this one and the calendar cache is this test's.
-    await approvedOperator(request, playwright, baseURL);
-    const chennai = await locationId(request, 'MAA');
-    const hyderabad = await locationId(request, 'HYD');
-    const created = await request.post('operator/aircraft', {
-      headers: await csrfHeaders(request),
-      data: aircraftBody(chennai),
-    });
-    expect(created.status()).toBe(201);
-    const aircraftId = (await created.json()).data.id as string;
-    for (const type of ['REGISTRATION', 'AIRWORTHINESS', 'INSURANCE']) {
-      await addAircraftDocument(request, aircraftId, type);
-    }
-    await withPrisma((prisma) =>
-      prisma.aircraft.update({
-        where: { id: aircraftId },
-        data: { listingStatus: 'APPROVED' },
-      }),
-    );
-    await setRate(request, aircraftId);
-    const slot = await request.post(
-      `operator/aircraft/${aircraftId}/availability/slots`,
-      {
-        headers: await csrfHeaders(request),
+    const finance = await as(playwright, baseURL, 'finance');
+    for (const category of ['AIR_AMBULANCE_FIXED', 'AIR_AMBULANCE_ROTARY']) {
+      const refused = await finance.post('admin/pricing-rules', {
+        headers: await csrfHeaders(finance),
         data: {
-          startsAt: new Date(Date.now() + 60_000).toISOString(),
-          endsAt: inDays(20, 0).toISOString(),
-          kind: 'OPEN',
-        },
-      },
-    );
-    expect(slot.status()).toBe(201);
-
-    const today = indiaDate(new Date());
-    const months = [
-      ...new Set([today.slice(0, 7), indiaDate(inDays(19)).slice(0, 7)]),
-    ];
-    const days: {
-      date: string;
-      lowest: { amountMinor: number } | null;
-      shortNoticeFactor: number | null;
-    }[] = [];
-    for (const month of months) {
-      const response = await request.get('search/calendar', {
-        params: {
-          category: 'PRIVATE_CHARTER',
-          originId: chennai,
-          destinationId: hyderabad,
-          month,
-          passengerCount: 2,
+          type: 'SHORT_NOTICE',
+          scope: 'CATEGORY',
+          scopeRef: category,
+          config: ONE_WEEK,
+          reason: REASON,
         },
       });
-      expect(response.status()).toBe(200);
-      days.push(...(await response.json()).data.days);
+      expect(refused.status()).toBe(400);
+      expect((await refused.json()).error.details[0].field).toBe('scopeRef');
     }
-    const expected = (left: number) =>
-      left >= 14
-        ? null
-        : left >= 10
-          ? 1.2
-          : left >= 7
-            ? 1.3
-            : left >= 4
-              ? 1.4
-              : left >= 2
-                ? 1.5
-                : left === 1
-                  ? 1.8
-                  : 2;
-    const priced = days
-      .filter((day) => day.lowest)
-      .map((day) => ({
-        left: Math.round(
-          (Date.parse(day.date) - Date.parse(today)) / 86_400_000,
-        ),
-        amount: day.lowest!.amountMinor,
-        factor: day.shortNoticeFactor,
-      }))
-      .filter((day) => day.left <= 18);
-    // Inside and beyond the curve's window.
-    expect(priced.some((day) => day.left < 14)).toBe(true);
-    expect(priced.some((day) => day.left >= 14)).toBe(true);
-    for (const day of priced) {
-      expect(day.factor, `${day.left} days out`).toBe(expected(day.left));
-    }
-    // The estimate rises toward the near dates.
-    const at = (left: number) => priced.find((day) => day.left === left);
-    const far = at(15) ?? at(16);
-    const near = at(3) ?? at(2);
-    expect(far && near).toBeTruthy();
-    expect(near!.amount).toBeGreaterThan(far!.amount);
-    // Unpriced days carry no factor.
-    for (const day of days.filter((entry) => !entry.lowest)) {
-      expect(day.shortNoticeFactor).toBeNull();
-    }
+
+    const trip = await listedJet({ request, playwright, baseURL });
+    await withPrisma((prisma) =>
+      prisma.aircraft.update({
+        where: { id: trip.aircraftId },
+        data: { category: 'AIR_AMBULANCE_FIXED' },
+      }),
+    );
+    const operatorId = await operatorIdOf(request);
+    const path = `admin/operators/${operatorId}/aircraft/${trip.aircraftId}/pricing/short-notice`;
+    const refused = await put(
+      finance,
+      path,
+      { ...ONE_WEEK, reason: REASON },
+      400,
+    );
+    expect(refused.error.details[0].field).toBe('aircraftId');
+    // Nothing is shown as in force for it.
+    const view = await finance.get(path);
+    expect((await view.json()).data).toMatchObject({
+      own: null,
+      effective: { enabled: false, steps: [] },
+    });
+    await finance.dispose();
   });
 });

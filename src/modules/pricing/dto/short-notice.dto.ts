@@ -103,7 +103,7 @@ export class ShortNoticeViewDto {
   @ApiProperty({
     type: ShortNoticeEffectiveDto,
     description:
-      'The curve the engine applies. For the fleet view, without an aircraft or category: the fleet curve or the platform default. For an aircraft: aircraft, fleet, category, then platform.',
+      'The curve the engine applies. For the fleet view, without an aircraft or category: the fleet curve or the platform default. For an aircraft: aircraft, fleet, category, then platform. An air ambulance aircraft never pays a short-notice adjustment: off.',
   })
   effective: ShortNoticeEffectiveDto;
 

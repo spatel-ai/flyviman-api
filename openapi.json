@@ -5975,7 +5975,7 @@
         ]
       },
       "put": {
-        "description": "`{ enabled, steps, reason }` sets the aircraft’s curve (`enabled: false` switches it off for this aircraft); `{ inherit: true, reason }` removes it, so the fleet curve, the category curve or the platform default applies. 404 for an unknown operator or an aircraft that is not its; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.",
+        "description": "`{ enabled, steps, reason }` sets the aircraft’s curve (`enabled: false` switches it off for this aircraft); `{ inherit: true, reason }` removes it, so the fleet curve, the category curve or the platform default applies. 400 for an air ambulance aircraft, which is never priced for short notice (rule 7). 404 for an unknown operator or an aircraft that is not its; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. The operator is not told.",
         "operationId": "AdminOperatorPricingController_setAircraftShortNotice",
         "parameters": [
           {
@@ -18166,7 +18166,7 @@
             ]
           },
           "effective": {
-            "description": "The curve the engine applies. For the fleet view, without an aircraft or category: the fleet curve or the platform default. For an aircraft: aircraft, fleet, category, then platform.",
+            "description": "The curve the engine applies. For the fleet view, without an aircraft or category: the fleet curve or the platform default. For an aircraft: aircraft, fleet, category, then platform. An air ambulance aircraft never pays a short-notice adjustment: off.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/ShortNoticeEffectiveDto"
@@ -19146,19 +19146,12 @@
                 "$ref": "#/components/schemas/SearchPriceDto"
               }
             ]
-          },
-          "shortNoticeFactor": {
-            "type": "number",
-            "nullable": true,
-            "description": "The short-notice factor in the lowest estimate (CR-4), for example 1.4; null when none applied or nothing is priced.",
-            "example": 1.4
           }
         },
         "required": [
           "date",
           "availableCount",
-          "lowest",
-          "shortNoticeFactor"
+          "lowest"
         ]
       },
       "FareCalendarResponseDto": {

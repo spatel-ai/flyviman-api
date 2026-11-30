@@ -146,7 +146,10 @@ test.describe('charter search', () => {
         .amountMinor,
     ).toBe(
       storedLines
-        .filter((line) => ['OPERATING', 'REPOSITIONING'].includes(line.code))
+        .filter((line) =>
+          // The short-notice uplift is folded into Flying too (CR-4).
+          ['OPERATING', 'REPOSITIONING', 'SHORT_NOTICE'].includes(line.code),
+        )
         .reduce((total, line) => total + line.amountMinor, 0),
     );
     // A list price that leaves something out says so; the detail says what

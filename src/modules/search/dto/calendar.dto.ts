@@ -59,15 +59,6 @@ export class FareCalendarDayDto {
     description: 'The lowest estimate that day. Null when none is priced.',
   })
   lowest: SearchPriceDto | null;
-
-  @ApiProperty({
-    type: Number,
-    nullable: true,
-    description:
-      'The short-notice factor in the lowest estimate (CR-4), for example 1.4; null when none applied or nothing is priced.',
-    example: 1.4,
-  })
-  shortNoticeFactor: number | null;
 }
 
 export class FareCalendarResponseDto {

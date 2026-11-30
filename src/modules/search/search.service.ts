@@ -631,8 +631,6 @@ export class SearchService {
           now,
         );
         let lowest: number | null = null;
-        // CR-4: the short-notice factor of the day's lowest estimate.
-        let lowestFactor = 1;
         for (const candidate of candidates) {
           const result = calculatePrice({
             now,
@@ -652,7 +650,6 @@ export class SearchService {
           });
           if (result.priced && (lowest == null || result.totalMinor < lowest)) {
             lowest = result.totalMinor;
-            lowestFactor = result.shortNoticeFactor;
           }
         }
         days.push({
@@ -666,8 +663,6 @@ export class SearchService {
                   amountMinor: lowest,
                   currency: 'INR',
                 },
-          shortNoticeFactor:
-            lowest != null && lowestFactor > 1 ? lowestFactor : null,
         });
       }
     }

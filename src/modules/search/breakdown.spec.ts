@@ -60,6 +60,25 @@ describe('customerBreakdown', () => {
     expect(JSON.stringify(shown)).not.toMatch(/basis|INTERIM|OPERATING|MARKUP/);
   });
 
+  it('folds the short-notice uplift into Flying: customers never see it named (CR-4)', () => {
+    const stored = [
+      line('OPERATING', 1_000_000),
+      line('SHORT_NOTICE', 400_000, {
+        label: 'Short-notice adjustment (departs in 5 days)',
+        basis: '1.4× the operator subtotal',
+      }),
+      line('PLATFORM_FEE', 140_000),
+      line('TAX', 277_200),
+    ];
+    const shown = customerBreakdown(stored);
+    expect(shown).toEqual([
+      { code: 'FLYING', label: 'Flying', amountMinor: 1_400_000 },
+      line('PLATFORM_FEE', 140_000),
+      line('TAX', 277_200),
+    ]);
+    expect(JSON.stringify(shown)).not.toMatch(/SHORT_NOTICE|Short-notice/);
+  });
+
   it('shows an override line as it is, so the lines still add up (D-179)', () => {
     const stored = [
       line('OPERATING', 1_000_000),

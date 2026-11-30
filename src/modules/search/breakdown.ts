@@ -7,7 +7,8 @@ import {
 
 /**
  * Every flight line: the customer's legs (hourly, sector or fixed-route),
- * the per-day minimum billable hours, positioning and ferries. Every engine
+ * the per-day minimum billable hours, positioning and ferries, the markup
+ * and the short-notice uplift. Every engine
  * line code is in exactly one of this set and `SHOWN_LINES`
  * (`breakdown.spec.ts`).
  */
@@ -17,6 +18,9 @@ export const FLIGHT_LINES: ReadonlySet<string> = new Set<LineCode>([
   'MIN_BILLABLE',
   // Flyviman's markup is not shown on its own (lead, W2-4 review).
   'MARKUP',
+  // The short-notice uplift is never named to customers (owner,
+  // 2026-11-30, CR-4); the stored calculation keeps its own line.
+  'SHORT_NOTICE',
   'POSITIONING',
   'REPOSITIONING',
   'INTERIM_REPOSITIONING',
@@ -39,9 +43,6 @@ export const SHOWN_LINES: ReadonlySet<string> = new Set<LineCode>([
   'OTHER',
   'LANDING_HANDLING',
   'MIN_CHARGE',
-  // Labelled with the days left only; its basis (the factor and whose
-  // curve) is never shown (CR-4).
-  'SHORT_NOTICE',
   'PLATFORM_FEE',
   'SERVICE_FEE',
   'DISCOUNT',

@@ -32,6 +32,7 @@ import type {
 import type { AppliedRule, LineItem } from './engine.js';
 import { entryTexts, visibleWarnings } from './notes.js';
 import { lockRuleKey } from './rule-lock.js';
+import { isAirAmbulanceCategory } from './short-notice.js';
 
 /** Roles that see operator payable, platform revenue, rule settings and line bases. */
 const FINANCE_VIEW = new Set<Role>([Role.FINANCE_ADMIN, Role.SUPER_ADMIN]);
@@ -142,6 +143,12 @@ export class AdminPricingService {
     const scopeRef = dto.scopeRef ?? null;
     const scopeProblem = checkScopeRef(dto.scope, scopeRef, CATEGORIES);
     if (scopeProblem) throw invalid('scopeRef', scopeProblem);
+    if (dto.type === 'SHORT_NOTICE' && isAirAmbulanceCategory(scopeRef)) {
+      throw invalid(
+        'scopeRef',
+        'Air ambulance is never priced for short notice (rule 7).',
+      );
+    }
     const config = configOrThrow(dto.type, dto.config);
 
     return this.prisma.$transaction(async (tx) => {

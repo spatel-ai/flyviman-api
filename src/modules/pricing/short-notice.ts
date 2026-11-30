@@ -64,6 +64,14 @@ export function shortNoticeFactor(
   return chosen?.factor ?? 1;
 }
 
+/**
+ * Air ambulance is never surge-priced (business rule 7): its aircraft pay
+ * no short-notice adjustment, and no curve can be set for them.
+ */
+export function isAirAmbulanceCategory(category: string | null): boolean {
+  return category?.startsWith('AIR_AMBULANCE') ?? false;
+}
+
 /** The customer's line label. */
 export function shortNoticeLabel(days: number): string {
   const when =
