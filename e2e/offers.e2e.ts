@@ -122,6 +122,16 @@ test.describe('offers', () => {
     await removeOffer(ops, ok.id);
   });
 
+  test('an offer title with a year is not an amount', async ({
+    playwright,
+    baseURL,
+  }) => {
+    const ops = await as(playwright, baseURL, 'ops');
+    const ok = await createOffer(ops, { title: 'Winter 2026' });
+    expect(ok.title).toBe('Winter 2026');
+    await removeOffer(ops, ok.id);
+  });
+
   test('operations see no promotion code in the admin offer list', async ({
     playwright,
     baseURL,

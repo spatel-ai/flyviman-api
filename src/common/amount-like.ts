@@ -11,9 +11,10 @@ const AMOUNT_LIKE = new RegExp(
     // A number word, up to three more words, then lakh or crore.
     `\\b${NUMBER_WORD}(?:[\\s-]+[a-z]+){0,3}?[\\s-]+(?:lakhs?|lacs?|crores?)\\b`,
     '\\b(?:rs|inr|usd|eur|gbp|rupees?|dollars?|euros?)\\b',
-    '\\d[\\d,.]*\\s*(?:lakhs?|lacs?|crores?|cr|k|m|mn|thousand|million)\\b',
+    '\\d[\\d,.]*\\s*(?:lakhs?|lacs?|crores?|cr|k|m|mn|thousand|hundred|million)\\b',
     '\\d{1,3}(?:,\\d{2,3})+',
-    '\\d{4,}',
+    // A long number, unless it is a standalone year (1900-2099: "Winter 2026", "2026-12-31").
+    '(?<![\\d,.])(?!(?:19|20)\\d{2}(?!\\d))\\d{4,}',
   ].join('|'),
   'i',
 );
