@@ -476,6 +476,21 @@ test.describe('platform and category curves', () => {
       config: { enabled: true, steps: DEFAULT_STEPS },
       editable: true,
     });
+    // The seed's creation of the default is audited, by the system (L15).
+    const seeded = await withPrisma((prisma) =>
+      prisma.auditLog.findMany({
+        where: {
+          entityType: 'PricingRule',
+          action: 'pricing_rule.create',
+          reason: 'Default short-notice curve',
+        },
+      }),
+    );
+    expect(seeded.length).toBeGreaterThanOrEqual(1);
+    expect(seeded[0]).toMatchObject({
+      actorId: null,
+      after: { type: 'SHORT_NOTICE', scope: 'PLATFORM' },
+    });
     const headers = await csrfHeaders(finance);
     const bad = await finance.patch(`admin/pricing-rules/${platform.id}`, {
       headers,

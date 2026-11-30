@@ -31,7 +31,7 @@ import type {
   OperatorPricingResponseDto,
 } from './dto/operator-pricing.dto.js';
 import type {
-  SetShortNoticeDto,
+  AdminSetShortNoticeDto,
   ShortNoticeViewDto,
 } from './dto/short-notice.dto.js';
 import { planRuleChanges } from './rule-changes.js';
@@ -128,6 +128,7 @@ export class OperatorPricingService {
         registration: row.registration,
         manufacturer: row.manufacturer,
         model: row.model,
+        category: row.category,
         pricingModel: row.pricingModel,
       });
     }
@@ -454,16 +455,14 @@ export class OperatorPricingService {
   async adminSetShortNotice(
     actor: Actor,
     operatorId: string,
-    dto: SetShortNoticeDto & { reason: string },
+    dto: AdminSetShortNoticeDto,
   ): Promise<ShortNoticeViewDto> {
     await this.approvedOperator(operatorId);
-    const { reason, ...input } = dto;
     await this.writeShortNotice(
       actor,
       PricingRuleScope.OPERATOR,
       operatorId,
-      input,
-      reason,
+      dto,
     );
     return this.shortNoticeView(operatorId, null);
   }
@@ -484,7 +483,7 @@ export class OperatorPricingService {
     actor: Actor,
     operatorId: string,
     aircraftId: string,
-    dto: SetShortNoticeDto & { reason: string },
+    dto: AdminSetShortNoticeDto,
   ): Promise<ShortNoticeViewDto> {
     await this.approvedOperator(operatorId);
     const aircraft = await this.aircraft.inReach(
@@ -501,24 +500,24 @@ export class OperatorPricingService {
         [{ field: 'aircraftId', issue: 'is an air ambulance aircraft' }],
       );
     }
-    const { reason, ...input } = dto;
     await this.writeShortNotice(
       actor,
       PricingRuleScope.AIRCRAFT,
       aircraftId,
-      input,
-      reason,
+      dto,
     );
     return this.shortNoticeView(operatorId, aircraft);
   }
 
-  /** Sets or removes one level's curve as a new rule version; true when it changed. */
+  /**
+   * Sets or removes one level's curve as a new rule version, audited with
+   * the reason; true when it changed.
+   */
   private async writeShortNotice(
     actor: Actor,
     scope: PricingRuleScope,
     scopeRef: string,
-    dto: SetShortNoticeDto,
-    reason?: string,
+    dto: AdminSetShortNoticeDto,
   ): Promise<boolean> {
     const config = shortNoticeConfig(dto);
     return this.save(
@@ -527,7 +526,7 @@ export class OperatorPricingService {
       scopeRef,
       [PricingRuleType.SHORT_NOTICE],
       () => new Map([[PricingRuleType.SHORT_NOTICE, config]]),
-      reason,
+      dto.reason,
     );
   }
 
@@ -984,7 +983,7 @@ export function fixedRouteProblems(
  * else checked and normalised (`checkShortNotice`). 400 otherwise.
  */
 export function shortNoticeConfig(
-  dto: SetShortNoticeDto,
+  dto: Pick<AdminSetShortNoticeDto, 'inherit' | 'enabled' | 'steps'>,
 ): RuleConfigs['SHORT_NOTICE'] | null {
   if (dto.inherit === true) {
     if (dto.enabled !== undefined || dto.steps !== undefined) {

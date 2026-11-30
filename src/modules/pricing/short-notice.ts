@@ -7,7 +7,10 @@
  */
 
 export interface ShortNoticeStep {
-  /** From this many days before departure (India calendar days), inclusive. */
+  /**
+   * From this many days before departure, inclusive: calendar days from
+   * today in India to the India date of the departure instant.
+   */
   minDays: number;
   /** 1.00 to 3.00, two decimals at most. */
   factor: number;
@@ -38,8 +41,9 @@ function indiaDay(date: Date): number {
 }
 
 /**
- * Calendar days in India from today to the departure's date: 0 the same
- * day, 1 tomorrow. Never negative.
+ * Calendar days from today in India to the India date of the departure
+ * instant (not the origin's local date): 0 the same day, 1 tomorrow. Never
+ * negative.
  */
 export function daysBeforeDeparture(now: Date, departureAt: Date): number {
   return Math.max(0, indiaDay(departureAt) - indiaDay(now));
@@ -72,7 +76,10 @@ export function isAirAmbulanceCategory(category: string | null): boolean {
   return category?.startsWith('AIR_AMBULANCE') ?? false;
 }
 
-/** The customer's line label. */
+/**
+ * The stored line's label. Customers see the amount only inside "Flying";
+ * finance and super administrators see the line.
+ */
 export function shortNoticeLabel(days: number): string {
   const when =
     days === 0

@@ -681,8 +681,13 @@ test.describe('quotes', () => {
         ).json()
       ).data;
       expect(shown).toMatchObject({ priceType: 'QUOTE', baseMinor: base });
-      if (base === null)
+      if (base === null) {
         expect(JSON.stringify(shown)).not.toContain('50000000');
+        // Short-notice pricing is finance's (CR-4 review L14).
+        expect(JSON.stringify(shown)).not.toMatch(/SHORT_NOTICE|Short-notice/);
+      } else {
+        expect(JSON.stringify(shown)).toContain('SHORT_NOTICE');
+      }
       await viewer.dispose();
     }
     expect(calculation!.totalMinor).toBe(totalMinor);
@@ -695,7 +700,17 @@ test.describe('quotes', () => {
     expect(calculation!.platformRevenueMinor).toBeGreaterThan(0n);
     expect(
       (calculation!.appliedRules as { type: string }[]).map((r) => r.type),
-    ).toEqual(expect.arrayContaining(['COMMISSION', 'TAX']));
+    ).toEqual(expect.arrayContaining(['COMMISSION', 'TAX', 'SHORT_NOTICE']));
+    // Short notice (CR-4): days before departure, Flyviman's share on the
+    // default curve is added to the operator's price and locked in the
+    // quote; the operator's price and payable do not move, and the line
+    // reaches neither the operator nor operations.
+    const share = (
+      calculation!.breakdown as { code: string; amountMinor: number }[]
+    ).find((line) => line.code === 'SHORT_NOTICE');
+    expect(share?.amountMinor).toBeGreaterThan(0);
+    expect(calculation!.operatorPayableMinor).toBe(50_000_000n);
+    expect(JSON.stringify(first)).not.toMatch(/SHORT_NOTICE|Short-notice/);
     expect(first).toMatchObject({
       reference: expect.stringMatching(/^FLY-QT-[2-9A-HJ-NP-Z]{6}$/),
       bookingReference: reference,

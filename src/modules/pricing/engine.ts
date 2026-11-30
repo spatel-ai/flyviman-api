@@ -9,6 +9,7 @@ import {
   isAirAmbulanceCategory,
   shortNoticeFactor,
   shortNoticeLabel,
+  type ShortNoticeConfig,
 } from './short-notice.js';
 
 /**
@@ -156,12 +157,6 @@ export interface EngineResult {
   totalMinor: number;
   operatorPayableMinor: number;
   platformRevenueMinor: number;
-  /**
-   * The short-notice factor (CR-4); 1 when none applied. The uplift,
-   * subtotal × (factor − 1), is Flyviman's, in `feesMinor` and platform
-   * revenue.
-   */
-  shortNoticeFactor: number;
   currency: 'INR';
   validUntil: Date;
   appliedRules: AppliedRule[];
@@ -179,6 +174,49 @@ const DEFAULT_VALIDITY_MINUTES = 60;
  * rule sets `turnaroundMinutes`.
  */
 export const DEFAULT_TURNAROUND_MINUTES = 45;
+
+/** The trip the short-notice curve is read for (CR-4). */
+export interface ShortNoticeTrip {
+  now: Date;
+  departureAt: Date;
+  category: AircraftCategory;
+}
+
+/**
+ * The short-notice line (CR-4): a share of the operator subtotal (after the
+ * minimum charge, or the operator's quoted price) by days before departure,
+ * kept by Flyviman beside the markup (owner, 2026-11-30). The operator's
+ * subtotal, payable and commission are as without it; discounts and tax
+ * treat it as the markup. Customers see it inside "Flying", operators never.
+ * Never for air ambulance (rule 7): null then, and when no curve resolves.
+ * Otherwise the rule, which the caller records as applied (also at 1.0),
+ * and the line when the share is above nothing.
+ */
+export function shortNoticeLine(
+  entry: { rule: RuleRow; config: ShortNoticeConfig } | undefined,
+  subtotalMinor: number,
+  trip: ShortNoticeTrip,
+): { rule: RuleRow; line: LineItem | null } | null {
+  if (!entry || isAirAmbulanceCategory(trip.category)) return null;
+  const days = daysBeforeDeparture(trip.now, trip.departureAt);
+  const factor = shortNoticeFactor(entry.config, days);
+  // The factor has two decimals: (factor - 1) is a whole percent, so the one
+  // rounding rule applies.
+  const percent = Math.round(factor * 100) - 100;
+  const amountMinor = percentOf(subtotalMinor, percent);
+  return {
+    rule: entry.rule,
+    line:
+      amountMinor > 0
+        ? {
+            code: 'SHORT_NOTICE',
+            label: shortNoticeLabel(days),
+            amountMinor,
+            basis: `${percent}% of the operator subtotal (factor ${factor}), ${days} days before departure, ${entry.rule.scope.toLowerCase()} curve`,
+          }
+        : null,
+  };
+}
 
 /**
  * The one rounding rule for percentages (commission, markup, discount, tax):
@@ -529,7 +567,6 @@ function priceTrip(
       totalMinor: 0,
       operatorPayableMinor: 0,
       platformRevenueMinor: 0,
-      shortNoticeFactor: 1,
       currency: 'INR',
       validUntil,
       appliedRules: applied(used),
@@ -898,32 +935,14 @@ function priceTrip(
       basis: `${markup!.percent}% of the operator subtotal`,
     });
   }
-  // Short notice (CR-4): a share of the operator subtotal (after the
-  // minimum charge) by days before departure, kept by Flyviman beside the
-  // markup (owner, 2026-11-30): the operator's subtotal, payable and
-  // commission are as without it; discounts and tax treat it as the
-  // markup. Never for air ambulance (rule 7).
-  let noticeFactor = 1;
-  let shortNoticeMinor = 0;
-  const curve = isAirAmbulanceCategory(aircraft.category)
-    ? undefined
-    : use(rules.SHORT_NOTICE);
-  if (curve) {
-    const days = daysBeforeDeparture(input.now, input.departureAt);
-    const factor = shortNoticeFactor(curve, days);
-    // The factor has two decimals: (factor - 1) is a whole percent, so the
-    // one rounding rule applies.
-    shortNoticeMinor = percentOf(baseMinor, Math.round(factor * 100) - 100);
-    if (shortNoticeMinor > 0) {
-      noticeFactor = factor;
-      breakdown.push({
-        code: 'SHORT_NOTICE',
-        label: shortNoticeLabel(days),
-        amountMinor: shortNoticeMinor,
-        basis: `${Math.round(factor * 100) - 100}% of the operator subtotal (factor ${factor}), ${days} days before departure, ${rules.SHORT_NOTICE!.rule.scope.toLowerCase()} curve`,
-      });
-    }
-  }
+  const shortNotice = shortNoticeLine(rules.SHORT_NOTICE, baseMinor, {
+    now: input.now,
+    departureAt: input.departureAt,
+    category: aircraft.category,
+  });
+  if (shortNotice) used.push(shortNotice.rule);
+  const shortNoticeMinor = shortNotice?.line?.amountMinor ?? 0;
+  if (shortNotice?.line) breakdown.push(shortNotice.line);
   const serviceFeeMinor = use(rules.SERVICE_FEE)?.amountMinor ?? 0;
   if (serviceFeeMinor > 0) {
     breakdown.push({
@@ -1029,7 +1048,6 @@ function priceTrip(
         shortNoticeMinor +
         serviceFeeMinor -
         discountsMinor,
-      shortNoticeFactor: noticeFactor,
       currency: 'INR',
       validUntil,
       appliedRules: promotion

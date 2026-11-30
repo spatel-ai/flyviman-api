@@ -251,9 +251,30 @@ async function ensurePricingRules() {
       select: { id: true },
     });
     if (existing) continue;
-    await prisma.pricingRule.create({
+    const created = await prisma.pricingRule.create({
       data: { scope: 'PLATFORM', type: type as never, config },
     });
+    // The short-notice curve changes what customers pay (CR-4): its
+    // creation is audited, by the system (no actor), like any rule change.
+    if (type === 'SHORT_NOTICE') {
+      await prisma.auditLog.create({
+        data: {
+          actorId: null,
+          actorRole: null,
+          action: 'pricing_rule.create',
+          entityType: 'PricingRule',
+          entityId: created.id,
+          reason: 'Default short-notice curve',
+          after: {
+            type,
+            scope: 'PLATFORM',
+            scopeRef: null,
+            version: created.version,
+            config,
+          },
+        },
+      });
+    }
     console.log(`created  pricing rule   ${type}`);
   }
 }

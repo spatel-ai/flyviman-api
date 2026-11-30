@@ -235,4 +235,98 @@ describe('priceOperatorQuote (D-172 B)', () => {
       expect(quote[key], key).toBe(estimate[key]);
     }
   });
+
+  it("adds the short-notice share as the engine does, Flyviman's, the operator's figures unchanged (CR-4)", () => {
+    const at = (id: string, longitude: number): PricePoint => ({
+      id,
+      name: id,
+      latitude: 0,
+      longitude,
+      timeZone: 'Asia/Kolkata',
+      charges: null,
+    });
+    const A = at('A', 0);
+    const B = at('B', 6);
+    const curve = rule('SHORT_NOTICE', {
+      enabled: true,
+      steps: [
+        { minDays: 14, factor: 1 },
+        { minDays: 4, factor: 1.4 },
+        { minDays: 0, factor: 2 },
+      ],
+    });
+    const rows = [
+      rule(
+        'HOURLY_RATE',
+        { amountMinor: 10_000_000, currency: 'INR' },
+        'AIRCRAFT',
+      ),
+      rule('COMMISSION', { percent: 12.5, mode: 'ADD_ON' }),
+      rule('MARKUP', { percent: 3 }),
+      rule('DISCOUNT', { name: 'Promo', percent: 40 }),
+      TAX,
+      curve,
+    ];
+    rows[0].scopeRef = 'ac1';
+    const now = new Date('2026-12-01T00:00:00Z');
+    const departureAt = new Date('2026-12-05T04:30:00Z'); // 4 days, India
+    const estimate = calculatePrice({
+      now,
+      origin: A,
+      destination: B,
+      departureAt,
+      aircraft: {
+        id: 'ac1',
+        operatorId: 'op1',
+        category: 'LIGHT_JET',
+        pricingModel: 'HOURLY',
+        cruiseSpeedKmh: 600,
+        base: A,
+      },
+      rules: resolved(rows),
+      rawDistanceKm: (a, b) => Math.abs(a.longitude - b.longitude) * 100,
+    });
+    const quote = priceOperatorQuote({
+      operatorPriceMinor: estimate.baseMinor,
+      rules: resolved(rows),
+      shortNotice: { now, departureAt, category: 'LIGHT_JET' },
+    });
+    const line = quote.breakdown.find((entry) => entry.code === 'SHORT_NOTICE');
+    expect(line).toEqual(
+      estimate.breakdown.find((entry) => entry.code === 'SHORT_NOTICE'),
+    );
+    expect(line?.amountMinor).toBe(4_000_000);
+    for (const key of [
+      'baseMinor',
+      'feesMinor',
+      'discountMinor',
+      'taxMinor',
+      'totalMinor',
+      'operatorPayableMinor',
+      'platformRevenueMinor',
+    ] as const) {
+      expect(quote[key], key).toBe(estimate[key]);
+    }
+    expect(quote.appliedRules.map((rule) => rule.id)).toContain(curve.id);
+
+    // The operator's price and payable are as without the curve.
+    const plain = priceOperatorQuote({
+      operatorPriceMinor: estimate.baseMinor,
+      rules: resolved(rows),
+    });
+    expect(quote.operatorPayableMinor).toBe(plain.operatorPayableMinor);
+    // Flyviman's charges grow by the share (the 40% discount here is
+    // capped at them, so revenue is nil either way).
+    expect(quote.feesMinor).toBe(plain.feesMinor + 4_000_000);
+    // Left out, or air ambulance (rule 7): no share.
+    expect(plain.breakdown.some((entry) => entry.code === 'SHORT_NOTICE')).toBe(
+      false,
+    );
+    const ambulance = priceOperatorQuote({
+      operatorPriceMinor: estimate.baseMinor,
+      rules: resolved(rows),
+      shortNotice: { now, departureAt, category: 'AIR_AMBULANCE_FIXED' },
+    });
+    expect(ambulance).toEqual(plain);
+  });
 });

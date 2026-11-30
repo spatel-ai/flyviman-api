@@ -8,14 +8,22 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  SetMetadata,
 } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiCookieAuth,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { SearchRateLimit } from '../../common/rate-limit/rate-limit.js';
 import { Role } from '../../generated/prisma/enums.js';
 import {
+  IS_PUBLIC,
   OptionalUser,
   Public,
   PublicOptionalUser,
+  Roles,
 } from '../auth/auth.decorators.js';
 import type { AuthUser } from '../auth/auth-user.js';
 import {
@@ -36,7 +44,8 @@ import { SearchService } from './search.service.js';
 
 /**
  * Charter and helicopter search (M5). Every price is an `ESTIMATE` (business
- * rule 1); only approved inventory is offered (rule 4). Public. Searching
+ * rule 1); only approved inventory is offered (rule 4). Public, except the
+ * fare calendar (Flyviman staff only). Searching
  * and the calendar are on the search rate tier; reading a stored search is
  * on the default tier.
  */
@@ -74,11 +83,16 @@ export class SearchController {
 
   // Before ':searchId', which would otherwise take "calendar" as an id.
   @Get('calendar')
+  // Flyviman staff only (CR-4 review, 2026-11-30): customers see no prices
+  // per date. The handler's metadata overrides the controller's `@Public()`.
+  @SetMetadata(IS_PUBLIC, false)
+  @Roles(Role.OPS, Role.FINANCE_ADMIN, Role.SUPER_ADMIN)
+  @ApiCookieAuth()
   @SearchRateLimit()
   @ApiOperation({
     summary: 'Lowest estimate and aircraft count for each day of a month',
     description:
-      '422 `CATEGORY_DISABLED` while the platform has the category switched off.',
+      'Operations, finance and super administrators only: no public per-date prices. 422 `CATEGORY_DISABLED` while the platform has the category switched off.',
   })
   @ApiOkResponse({ type: FareCalendarResponseDto })
   calendar(

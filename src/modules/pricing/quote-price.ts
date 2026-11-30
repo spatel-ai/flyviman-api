@@ -4,6 +4,8 @@ import {
   type LineItem,
   percentOf,
   type PromotionInput,
+  shortNoticeLine,
+  type ShortNoticeTrip,
 } from './engine.js';
 import type { PriceAssumption, PriceWarning } from './notes.js';
 import type { ResolvedRules, RuleRow } from './rules.js';
@@ -12,7 +14,8 @@ import type { ResolvedRules, RuleRow } from './rules.js';
  * The customer's price for an operator's quote (D-172 B): the operator's
  * price is the operator subtotal, and Flyviman's commercial rules are added
  * exactly as the engine adds them to an estimate (pricing-engine.md, step 6):
- * commission, markup and service fee, then any discount and a promotion
+ * commission, markup, the short-notice share (CR-4) and service fee, then
+ * any discount and a promotion
  * code the booking carries (both funded by Flyviman and capped together at
  * its revenue, so the operator's payable never moves), then tax. Pure, so a quote is as traceable as an estimate.
  *
@@ -33,6 +36,12 @@ export interface QuotePriceInput {
    * before tax, as the engine does).
    */
   promotion?: PromotionInput | null;
+  /**
+   * The trip at quote time, for the short-notice line (CR-4): Flyviman's
+   * share on top of the operator's price, as on an estimate, locked in the
+   * quote's calculation. Null or left out: none.
+   */
+  shortNotice?: ShortNoticeTrip | null;
 }
 
 export interface QuotePriceResult {
@@ -110,6 +119,14 @@ export function priceOperatorQuote(input: QuotePriceInput): QuotePriceResult {
       basis: `${markup!.percent}% of the operator subtotal`,
     });
   }
+  // Short notice (CR-4): Flyviman's, on the operator's price, as in the
+  // engine; the operator's price and payable do not move.
+  const shortNotice = input.shortNotice
+    ? shortNoticeLine(rules.SHORT_NOTICE, baseMinor, input.shortNotice)
+    : null;
+  if (shortNotice) used.push(shortNotice.rule);
+  const shortNoticeMinor = shortNotice?.line?.amountMinor ?? 0;
+  if (shortNotice?.line) breakdown.push(shortNotice.line);
   const serviceFeeMinor = use('SERVICE_FEE')?.amountMinor ?? 0;
   if (serviceFeeMinor > 0) {
     breakdown.push({
@@ -119,10 +136,11 @@ export function priceOperatorQuote(input: QuotePriceInput): QuotePriceResult {
       basis: 'Per trip',
     });
   }
-  feesMinor += markupMinor + serviceFeeMinor;
+  feesMinor += markupMinor + shortNoticeMinor + serviceFeeMinor;
 
   const discount = use('DISCOUNT');
-  const platformMinor = commissionMinor + markupMinor + serviceFeeMinor;
+  const platformMinor =
+    commissionMinor + markupMinor + shortNoticeMinor + serviceFeeMinor;
   const offeredMinor = discount
     ? percentOf(baseMinor + feesMinor, discount.percent)
     : 0;

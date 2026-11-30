@@ -375,7 +375,12 @@ export class AdminPricingService {
       );
     }
     const finance = FINANCE_VIEW.has(user.role);
-    const applied = asArray<AppliedRule>(row.appliedRules);
+    // Short-notice pricing is Flyviman's commercial setting (CR-4): its
+    // line and rule are for finance and super administrators only.
+    const shown = (code: string) => finance || code !== 'SHORT_NOTICE';
+    const applied = asArray<AppliedRule>(row.appliedRules).filter((rule) =>
+      shown(rule.type),
+    );
     const configs = finance
       ? new Map(
           (
@@ -390,15 +395,17 @@ export class AdminPricingService {
 
     return Object.assign(toSummary(row, labels, finance), {
       inputs: asObject(row.inputs),
-      breakdown: asArray<LineItem>(row.breakdown).map((line) => ({
-        code: line.code,
-        label: line.label,
-        // Any amount but tax lets operations work out operator payable and
-        // platform revenue (total - tax - operator lines = fee): security
-        // review M1. The total and tax are what the customer was told.
-        amountMinor: finance || line.code === 'TAX' ? line.amountMinor : null,
-        basis: finance ? (line.basis ?? null) : null,
-      })),
+      breakdown: asArray<LineItem>(row.breakdown)
+        .filter((line) => shown(line.code))
+        .map((line) => ({
+          code: line.code,
+          label: line.label,
+          // Any amount but tax lets operations work out operator payable and
+          // platform revenue (total - tax - operator lines = fee): security
+          // review M1. The total and tax are what the customer was told.
+          amountMinor: finance || line.code === 'TAX' ? line.amountMinor : null,
+          basis: finance ? (line.basis ?? null) : null,
+        })),
       baseMinor: finance ? minorToNumber(row.baseMinor) : null,
       feesMinor: finance ? minorToNumber(row.feesMinor) : null,
       taxMinor: minorToNumber(row.taxMinor),

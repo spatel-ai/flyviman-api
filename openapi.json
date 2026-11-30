@@ -6341,7 +6341,7 @@
     },
     "/api/v1/search/calendar": {
       "get": {
-        "description": "422 `CATEGORY_DISABLED` while the platform has the category switched off.",
+        "description": "Operations, finance and super administrators only: no public per-date prices. 422 `CATEGORY_DISABLED` while the platform has the category switched off.",
         "operationId": "SearchController_calendar",
         "parameters": [
           {
@@ -6415,6 +6415,11 @@
             }
           }
         },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
         "summary": "Lowest estimate and aircraft count for each day of a month",
         "tags": [
           "search"
@@ -17867,6 +17872,14 @@
           "model": {
             "type": "string"
           },
+          "category": {
+            "description": "Air ambulance aircraft have no short-notice pricing (rule 7).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AircraftCategory"
+              }
+            ]
+          },
           "pricingModel": {
             "description": "Which of the rates the engine uses.",
             "allOf": [
@@ -17890,6 +17903,7 @@
           "registration",
           "manufacturer",
           "model",
+          "category",
           "pricingModel"
         ]
       },
@@ -18119,7 +18133,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 365,
-            "description": "From this many calendar days before departure (India time), inclusive; 0 is the day itself. Distinct within a curve.",
+            "description": "From this many days before departure, inclusive: calendar days from today in India to the India date of the departure instant; 0 is the day itself. Distinct within a curve.",
             "example": 4
           },
           "factor": {
@@ -18245,7 +18259,7 @@
             "enum": [
               true
             ],
-            "description": "True alone removes this level’s curve, so the next level’s applies. Not combined with `enabled` or `steps`."
+            "description": "True removes this level’s curve, so the next level’s applies. Not combined with `enabled` or `steps`."
           },
           "enabled": {
             "type": "boolean",

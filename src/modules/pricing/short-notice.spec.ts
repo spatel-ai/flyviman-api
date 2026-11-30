@@ -372,6 +372,13 @@ function run(
 
 const lineOf = (result: ReturnType<typeof run>, code: string) =>
   result.breakdown.find((line) => line.code === code);
+/** The factor applied, from the uplift line and the operator subtotal. */
+const factorOf = (result: ReturnType<typeof run>) => {
+  const line = lineOf(result, 'SHORT_NOTICE');
+  return line
+    ? Math.round((1 + line.amountMinor / result.baseMinor) * 100) / 100
+    : 1;
+};
 const sum = (result: ReturnType<typeof run>) =>
   result.breakdown.reduce((total, line) => total + line.amountMinor, 0);
 
@@ -389,7 +396,7 @@ describe('the engine’s short-notice step', () => {
     (days, factor) => {
       const plain = run([RATE, COMMISSION, TAX], days);
       const result = run([RATE, COMMISSION, TAX, PLATFORM], days);
-      expect(result.shortNoticeFactor).toBe(factor);
+      expect(factorOf(result)).toBe(factor);
       const uplift = Math.round(10_000_000 * (factor - 1));
       const line = lineOf(result, 'SHORT_NOTICE');
       if (factor === 1) expect(line).toBeUndefined();
@@ -516,15 +523,14 @@ describe('the engine’s short-notice step', () => {
 
   it('applies an aircraft’s one-month curve over the platform default', () => {
     const own = rule('SHORT_NOTICE', ONE_MONTH, 'AIRCRAFT', 'ac1');
-    const at = (days: number) =>
-      run([RATE, PLATFORM, own], days).shortNoticeFactor;
+    const at = (days: number) => factorOf(run([RATE, PLATFORM, own], days));
     expect([35, 20, 3, 2, 0].map(at)).toEqual([1, 1.5, 1.5, 2, 2]);
   });
 
   it('applies an operator’s one-week curve: nothing at 10 days', () => {
     const own = rule('SHORT_NOTICE', ONE_WEEK, 'OPERATOR', 'op1');
-    expect(run([RATE, PLATFORM, own], 10).shortNoticeFactor).toBe(1);
-    expect(run([RATE, PLATFORM, own], 5).shortNoticeFactor).toBe(1.3);
+    expect(factorOf(run([RATE, PLATFORM, own], 10))).toBe(1);
+    expect(factorOf(run([RATE, PLATFORM, own], 5))).toBe(1.3);
   });
 
   it('switched off for one aircraft gives 1.0 for that aircraft only', () => {
@@ -534,7 +540,7 @@ describe('the engine’s short-notice step', () => {
       'AIRCRAFT',
       'ac1',
     );
-    expect(run([RATE, PLATFORM, off], 2).shortNoticeFactor).toBe(1);
+    expect(factorOf(run([RATE, PLATFORM, off], 2))).toBe(1);
     const other = {
       ...AIRCRAFT,
       id: 'ac2',
@@ -559,7 +565,7 @@ describe('the engine’s short-notice step', () => {
       }),
       rawDistanceKm: flatKm,
     });
-    expect(result.shortNoticeFactor).toBe(1.5);
+    expect(factorOf(result)).toBe(1.5);
   });
 
   it('switched off for an operator gives 1.0 for its fleet; an aircraft curve still wins', () => {
@@ -569,21 +575,21 @@ describe('the engine’s short-notice step', () => {
       'OPERATOR',
       'op1',
     );
-    expect(run([RATE, PLATFORM, off], 2).shortNoticeFactor).toBe(1);
+    expect(factorOf(run([RATE, PLATFORM, off], 2))).toBe(1);
     const own = rule('SHORT_NOTICE', ONE_WEEK, 'AIRCRAFT', 'ac1');
-    expect(run([RATE, PLATFORM, off, own], 2).shortNoticeFactor).toBe(1.3);
+    expect(factorOf(run([RATE, PLATFORM, off, own], 2))).toBe(1.3);
   });
 
   it('a category curve refines the platform default', () => {
     const category = rule('SHORT_NOTICE', ONE_WEEK, 'CATEGORY', 'LIGHT_JET');
-    expect(run([RATE, PLATFORM, category], 2).shortNoticeFactor).toBe(1.3);
+    expect(factorOf(run([RATE, PLATFORM, category], 2))).toBe(1.3);
     const otherCategory = rule(
       'SHORT_NOTICE',
       ONE_WEEK,
       'CATEGORY',
       'HEAVY_JET',
     );
-    expect(run([RATE, PLATFORM, otherCategory], 2).shortNoticeFactor).toBe(1.5);
+    expect(factorOf(run([RATE, PLATFORM, otherCategory], 2))).toBe(1.5);
   });
 
   it('the category master switch off beats an operator’s and an aircraft’s curve', () => {
@@ -596,7 +602,7 @@ describe('the engine’s short-notice step', () => {
     const operator = rule('SHORT_NOTICE', ONE_WEEK, 'OPERATOR', 'op1');
     const aircraft = rule('SHORT_NOTICE', ONE_MONTH, 'AIRCRAFT', 'ac1');
     const result = run([RATE, PLATFORM, master, operator, aircraft], 2);
-    expect(result.shortNoticeFactor).toBe(1);
+    expect(factorOf(result)).toBe(1);
     expect(lineOf(result, 'SHORT_NOTICE')).toBeUndefined();
     expect(result.appliedRules.map((rule) => rule.id)).toContain(master.id);
   });
@@ -605,14 +611,12 @@ describe('the engine’s short-notice step', () => {
     const master = rule('SHORT_NOTICE', { ...DEFAULT, enabled: false });
     const category = rule('SHORT_NOTICE', ONE_WEEK, 'CATEGORY', 'LIGHT_JET');
     const operator = rule('SHORT_NOTICE', ONE_WEEK, 'OPERATOR', 'op1');
-    expect(run([RATE, master, category, operator], 2).shortNoticeFactor).toBe(
-      1,
-    );
+    expect(factorOf(run([RATE, master, category, operator], 2))).toBe(1);
   });
 
   it('no short-notice rule at all: no adjustment', () => {
     const result = run([RATE, COMMISSION, TAX], 0);
-    expect(result.shortNoticeFactor).toBe(1);
+    expect(factorOf(result)).toBe(1);
     expect(lineOf(result, 'SHORT_NOTICE')).toBeUndefined();
   });
 
@@ -622,7 +626,7 @@ describe('the engine’s short-notice step', () => {
         aircraft: { ...AIRCRAFT, category, base: A } as EngineInput['aircraft'],
       });
       expect(result.priced).toBe(true);
-      expect(result.shortNoticeFactor).toBe(1);
+      expect(factorOf(result)).toBe(1);
       expect(lineOf(result, 'SHORT_NOTICE')).toBeUndefined();
     }
   });
@@ -630,7 +634,7 @@ describe('the engine’s short-notice step', () => {
   it('nothing on a price on request', () => {
     const result = run([PLATFORM], 0);
     expect(result.priced).toBe(false);
-    expect(result.shortNoticeFactor).toBe(1);
+    expect(factorOf(result)).toBe(1);
   });
 });
 
@@ -659,21 +663,33 @@ describe('products the curve never touches', () => {
     TARGET as Parameters<typeof resolveRules>[1],
   );
 
-  it('an operator’s quote keeps its typed price: never multiplied', () => {
+  it('an operator’s quote keeps its price and payable; Flyviman’s share is added on top', () => {
+    const trip = {
+      now: NOW,
+      departureAt: departing(5),
+      category: 'LIGHT_JET' as const,
+    };
     const quoted = priceOperatorQuote({
       operatorPriceMinor: 10_000_000,
       rules,
+      shortNotice: trip,
+    });
+    const plain = priceOperatorQuote({
+      operatorPriceMinor: 10_000_000,
+      rules: withoutCurve,
     });
     expect(quoted.baseMinor).toBe(10_000_000);
-    expect(quoted.breakdown.map((line) => line.code)).not.toContain(
-      'SHORT_NOTICE',
+    expect(quoted.operatorPayableMinor).toBe(plain.operatorPayableMinor);
+    expect(
+      quoted.breakdown.find((line) => line.code === 'SHORT_NOTICE')
+        ?.amountMinor,
+    ).toBe(4_000_000);
+    expect(quoted.platformRevenueMinor).toBe(
+      plain.platformRevenueMinor + 4_000_000,
     );
-    expect(quoted).toEqual(
-      priceOperatorQuote({
-        operatorPriceMinor: 10_000_000,
-        rules: withoutCurve,
-      }),
-    );
+    // No trip given (a request the curve never applies to): as before.
+    const none = priceOperatorQuote({ operatorPriceMinor: 10_000_000, rules });
+    expect(none.totalMinor).toBe(plain.totalMinor);
   });
 
   it('an empty leg’s price is unchanged', () => {

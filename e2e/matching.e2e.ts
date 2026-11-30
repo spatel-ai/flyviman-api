@@ -311,8 +311,9 @@ test.describe.serial('matching limits', () => {
       },
     ]);
 
-    // The fare calendar leaves those days without an estimate, not an error.
-    const calendar = await request.get('search/calendar', {
+    // The fare calendar (staff only) leaves those days without an estimate,
+    // not an error.
+    const calendar = await ops.get('search/calendar', {
       params: {
         category: 'PRIVATE_CHARTER',
         originId: mumbai,

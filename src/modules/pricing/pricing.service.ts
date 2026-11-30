@@ -104,6 +104,12 @@ export class PricingService {
       availabilityCheckedAt: Date;
       /** The booking's promotion code, kept on every quote (M10). */
       promotion?: PromotionInput | null;
+      /**
+       * The trip's first departure, for the short-notice share (CR-4),
+       * read at `availabilityCheckedAt`; null where the curve never
+       * applies.
+       */
+      departureAt: Date | null;
     },
   ): Promise<{ calculationId: string; result: QuotePriceResult }> {
     const rules = resolveRules(
@@ -118,6 +124,13 @@ export class PricingService {
       operatorPriceMinor: input.operatorPriceMinor,
       rules,
       promotion: input.promotion ?? null,
+      shortNotice: input.departureAt
+        ? {
+            now: input.availabilityCheckedAt,
+            departureAt: input.departureAt,
+            category: input.category,
+          }
+        : null,
     });
     const row = await db.priceCalculation.create({
       data: {

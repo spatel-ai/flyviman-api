@@ -17,7 +17,10 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { AircraftPricingModel } from '../../../generated/prisma/enums.js';
+import {
+  AircraftCategory,
+  AircraftPricingModel,
+} from '../../../generated/prisma/enums.js';
 import {
   hasHiddenCharacter,
   IsPlainText,
@@ -453,6 +456,14 @@ export class AdminAircraftPricingDto extends AircraftPricingResponseDto {
 
   @ApiProperty()
   model: string;
+
+  @ApiProperty({
+    enum: AircraftCategory,
+    enumName: 'AircraftCategory',
+    description:
+      'Air ambulance aircraft have no short-notice pricing (rule 7).',
+  })
+  category: AircraftCategory;
 
   @ApiProperty({
     enum: AircraftPricingModel,

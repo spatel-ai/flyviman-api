@@ -23,6 +23,7 @@ import {
   PriceType,
   QuoteStatus,
   Role,
+  ServiceCategory,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { REDIS } from '../../redis/redis.module.js';
@@ -449,6 +450,12 @@ export class BookingRequestsService {
             // A revised quote keeps the code the customer booked with.
             promotion:
               (await this.promotions.forBooking(tx, row.id))?.input ?? null,
+            // Charter and helicopter only, as for their estimates (CR-4).
+            departureAt:
+              row.category === ServiceCategory.PRIVATE_CHARTER ||
+              row.category === ServiceCategory.HELICOPTER
+                ? departure
+                : null,
           });
           // Every customer amount (a cancellation charge of 100% included)
           // stays within ₹10 crore, the ceiling the booking routes accept.

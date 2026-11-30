@@ -27,7 +27,7 @@ export class ShortNoticeStepDto {
     minimum: 0,
     maximum: SHORT_NOTICE_MAX_DAYS,
     description:
-      'From this many calendar days before departure (India time), inclusive; 0 is the day itself. Distinct within a curve.',
+      'From this many days before departure, inclusive: calendar days from today in India to the India date of the departure instant; 0 is the day itself. Distinct within a curve.',
     example: 4,
   })
   @IsInt()
@@ -122,14 +122,16 @@ export class ShortNoticeViewDto {
 }
 
 /**
- * Sets a curve (`enabled` and `steps`), or removes it to inherit the next
- * level (`{ inherit: true }` alone).
+ * A finance or super administrator's change to an operator's or an
+ * aircraft's curve (Flyviman's only, owner 2026-11-30): sets it (`enabled`
+ * and `steps`), or removes it to inherit the next level (`inherit: true`
+ * without `enabled` or `steps`), always with a reason.
  */
-export class SetShortNoticeDto {
+export class AdminSetShortNoticeDto {
   @ApiPropertyOptional({
     enum: [true],
     description:
-      'True alone removes this level’s curve, so the next level’s applies. Not combined with `enabled` or `steps`.',
+      'True removes this level’s curve, so the next level’s applies. Not combined with `enabled` or `steps`.',
   })
   @IsOptional()
   @IsIn([true])
@@ -138,7 +140,7 @@ export class SetShortNoticeDto {
   @ApiPropertyOptional({
     description: 'Required unless `inherit`. Off: no adjustment here.',
   })
-  @ValidateIf((dto: SetShortNoticeDto) => dto.inherit !== true)
+  @ValidateIf((dto: AdminSetShortNoticeDto) => dto.inherit !== true)
   @IsBoolean()
   enabled?: boolean;
 
@@ -146,16 +148,13 @@ export class SetShortNoticeDto {
     ...STEPS_DOC,
     description: `Required unless \`inherit\`. ${STEPS_DESCRIPTION}`,
   })
-  @ValidateIf((dto: SetShortNoticeDto) => dto.inherit !== true)
+  @ValidateIf((dto: AdminSetShortNoticeDto) => dto.inherit !== true)
   @IsArray()
   @ArrayMaxSize(SHORT_NOTICE_MAX_STEPS)
   @ValidateNested({ each: true })
   @Type(() => ShortNoticeStepDto)
   steps?: ShortNoticeStepDto[];
-}
 
-/** A finance or super administrator's change to a curve, with a reason (owner, 2026-11-30: Flyviman's only). */
-export class AdminSetShortNoticeDto extends SetShortNoticeDto {
   @Reason()
   reason!: string;
 }

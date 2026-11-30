@@ -375,7 +375,7 @@ test.describe('charter search', () => {
 });
 
 test.describe('fare calendar', () => {
-  test('a day with offered time shows aircraft and the lowest estimate; past days are left out', async ({
+  test('a day with offered time shows aircraft and the lowest estimate; past days are left out; staff only', async ({
     request,
     playwright,
     baseURL,
@@ -383,15 +383,25 @@ test.describe('fare calendar', () => {
     const { mumbai, goa } = await bookableJet({ request, playwright, baseURL });
     const day = inDays(4);
     const month = day.toISOString().slice(0, 7);
-    const response = await request.get('search/calendar', {
-      params: {
-        category: 'PRIVATE_CHARTER',
-        originId: mumbai,
-        destinationId: goa,
-        month,
-        passengerCount: 4,
-      },
-    });
+    const params = {
+      category: 'PRIVATE_CHARTER',
+      originId: mumbai,
+      destinationId: goa,
+      month,
+      passengerCount: 4,
+    };
+    // No public per-date prices (CR-4 review): anonymous 401, others 403.
+    const anonymous = await playwright.request.newContext({ baseURL });
+    expect((await anonymous.get('search/calendar', { params })).status()).toBe(
+      401,
+    );
+    await anonymous.dispose();
+    expect((await request.get('search/calendar', { params })).status()).toBe(
+      403,
+    );
+    const ops = await playwright.request.newContext({ baseURL });
+    await signIn(ops, 'ops');
+    const response = await ops.get('search/calendar', { params });
     expect(response.status()).toBe(200);
     const calendar = (await response.json()).data;
     expect(calendar.month).toBe(month);
@@ -408,11 +418,13 @@ test.describe('fare calendar', () => {
       priceType: 'ESTIMATE',
       currency: 'INR',
     });
+    await ops.dispose();
   });
 
   test('a calendar request that cannot be answered says why', async ({
     request,
   }) => {
+    await signIn(request, 'finance');
     const mumbai = await locationId(request, 'BOM');
     const goa = await locationId(request, 'GOI');
     const bad = await request.get('search/calendar', {
