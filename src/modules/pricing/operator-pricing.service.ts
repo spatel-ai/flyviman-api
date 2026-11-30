@@ -1,18 +1,24 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { AppException } from '../../common/errors/app.exception.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
+  NotificationChannel,
   OperatorStatus,
   PricingRuleScope,
   PricingRuleType,
+  Role,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth-user.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { OperatorsService } from '../operators/operators.service.js';
 import { AircraftService } from '../aircraft/aircraft.service.js';
 import type {
+  AdminAircraftPricingChangeDto,
   AdminAircraftPricingDto,
+  AdminOperatorPricingChangeDto,
   AdminOperatorPricingDto,
   AircraftPricingDto,
   AircraftPricingResponseDto,
@@ -46,6 +52,12 @@ const AIRCRAFT_TYPES = [
   PricingRuleType.FIXED_ROUTE,
 ] as const;
 
+/** Who wrote a rule: the signed-in caller, recorded on the rule and its audit row. */
+type Actor = Pick<AuthUser, 'id' | 'role'>;
+
+/** The roles whose rule changes count as Flyviman's, on the operator's behalf. */
+const FLYVIMAN_ROLES = [Role.FINANCE_ADMIN, Role.SUPER_ADMIN];
+
 /** Aircraft listed by the internal read; an operator's fleet is far smaller. */
 const ADMIN_FLEET_LIMIT = 100;
 
@@ -61,10 +73,11 @@ const RULE_SELECT = {
 
 /**
  * Pricing inputs an operator administrator sets for their own organisation
- * and aircraft (M5 slice 2; pricing-engine.md, "Who edits what"). Only
- * operator-owned rule types: commission, markup, fees and tax are
- * Flyviman's and are never written here. Every change is a new rule version
- * with an audit record (business rule 6).
+ * and aircraft (M5 slice 2; pricing-engine.md, "Who edits what"), and that
+ * a finance or super administrator may set on an approved operator's behalf,
+ * with a reason (CR-3 F3). Only operator-owned rule types: commission,
+ * markup, fees and tax are Flyviman's and are never written here. Every
+ * change is a new rule version with an audit record (business rule 6).
  */
 @Injectable()
 export class OperatorPricingService {
@@ -73,6 +86,8 @@ export class OperatorPricingService {
     private readonly operators: OperatorsService,
     private readonly audit: AuditService,
     private readonly aircraft: AircraftService,
+    private readonly notifications: NotificationsService,
+    private readonly config: ConfigService,
   ) {}
 
   async getOperator(user: AuthUser): Promise<OperatorPricingResponseDto> {
@@ -81,9 +96,9 @@ export class OperatorPricingService {
 
   /**
    * The internal read (M10): an operator's defaults and every aircraft's
-   * rate, read-only, for operations, finance and super administrators
-   * (security-rbac.md, "Submit operator pricing inputs"). An unknown
-   * operator is 404. At most `ADMIN_FLEET_LIMIT` aircraft, newest first.
+   * rate, for finance and super administrators (security-rbac.md, "Submit
+   * operator pricing inputs"). An unknown operator is 404. At most
+   * `ADMIN_FLEET_LIMIT` aircraft, newest first.
    */
   async adminView(operatorId: string): Promise<AdminOperatorPricingDto> {
     const operator = await this.operators.getById(operatorId);
@@ -116,6 +131,7 @@ export class OperatorPricingService {
   ): Promise<OperatorPricingResponseDto> {
     return toOperatorDto(
       await this.inForce(PricingRuleScope.OPERATOR, operatorId, OPERATOR_TYPES),
+      await this.lastChangedByFlyviman(PricingRuleScope.OPERATOR, operatorId),
     );
   }
 
@@ -124,6 +140,42 @@ export class OperatorPricingService {
     dto: OperatorPricingDto,
   ): Promise<OperatorPricingResponseDto> {
     const operatorId = await this.approvedOperatorOf(user);
+    await this.writeOperator(user, operatorId, dto);
+    return this.operatorView(operatorId);
+  }
+
+  /**
+   * A finance or super administrator sets an approved operator's defaults
+   * on its behalf (CR-3 F3). Unknown operator 404; not approved 409 (owner,
+   * 2026-11-30). The operator's administrators are told when anything
+   * changed, with the reason and no amounts.
+   */
+  async adminSetOperator(
+    actor: Actor,
+    operatorId: string,
+    dto: AdminOperatorPricingChangeDto,
+  ): Promise<OperatorPricingResponseDto> {
+    await this.approvedOperator(operatorId);
+    const { reason, ...input } = dto;
+    if (await this.writeOperator(actor, operatorId, input, reason)) {
+      await this.notifyRatesChanged(operatorId, reason, {
+        what: 'your pricing defaults',
+        href: '/operator/pricing',
+      });
+    }
+    return this.operatorView(operatorId);
+  }
+
+  /**
+   * Writes the operator-wide defaults as new rule versions; true when any
+   * rule changed. The caller has checked who may write for `operatorId`.
+   */
+  private async writeOperator(
+    actor: Actor,
+    operatorId: string,
+    dto: OperatorPricingDto,
+    reason?: string,
+  ): Promise<boolean> {
     const desired = new Map<string, unknown>([
       [
         PricingRuleType.POSITIONING,
@@ -160,8 +212,8 @@ export class OperatorPricingService {
         desired.set(type, amountMinor == null ? null : { amountMinor });
       }
     }
-    await this.save(
-      user,
+    return this.save(
+      actor,
       PricingRuleScope.OPERATOR,
       operatorId,
       OPERATOR_TYPES,
@@ -183,15 +235,25 @@ export class OperatorPricingService {
         if (other !== undefined) desired.set(PricingRuleType.OTHER, other);
         return desired;
       },
+      reason,
     );
-    return this.getOperator(user);
   }
 
   async getAircraft(
     user: AuthUser,
     aircraftId: string,
   ): Promise<AircraftPricingResponseDto> {
-    await this.ownAircraft(user, aircraftId);
+    await this.aircraftOf(await this.operatorOf(user), aircraftId);
+    return this.aircraftView(aircraftId);
+  }
+
+  /** One aircraft's rate, for finance and super administrators; another operator's aircraft is 404. */
+  async adminGetAircraft(
+    operatorId: string,
+    aircraftId: string,
+  ): Promise<AircraftPricingResponseDto> {
+    await this.operators.getById(operatorId);
+    await this.aircraftOf(operatorId, aircraftId);
     return this.aircraftView(aircraftId);
   }
 
@@ -219,7 +281,12 @@ export class OperatorPricingService {
         })
       ).map((location) => [location.id, location.name]),
     );
-    return toAircraftDto(aircraftId, rules, names);
+    return toAircraftDto(
+      aircraftId,
+      rules,
+      names,
+      await this.lastChangedByFlyviman(PricingRuleScope.AIRCRAFT, aircraftId),
+    );
   }
 
   async setAircraft(
@@ -227,15 +294,58 @@ export class OperatorPricingService {
     aircraftId: string,
     dto: AircraftPricingDto,
   ): Promise<AircraftPricingResponseDto> {
-    await this.approvedOperatorOf(user);
-    await this.ownAircraft(user, aircraftId);
+    const operatorId = await this.approvedOperatorOf(user);
+    await this.aircraftOf(operatorId, aircraftId);
+    await this.writeAircraft(user, aircraftId, dto);
+    return this.aircraftView(aircraftId);
+  }
+
+  /**
+   * A finance or super administrator sets one aircraft's rate on an
+   * approved operator's behalf (CR-3 F3): unknown operator 404, not
+   * approved 409, another operator's aircraft 404. The operator's
+   * administrators are told when anything changed.
+   */
+  async adminSetAircraft(
+    actor: Actor,
+    operatorId: string,
+    aircraftId: string,
+    dto: AdminAircraftPricingChangeDto,
+  ): Promise<AircraftPricingResponseDto> {
+    await this.approvedOperator(operatorId);
+    await this.aircraftOf(operatorId, aircraftId);
+    const { reason, ...input } = dto;
+    if (await this.writeAircraft(actor, aircraftId, input, reason)) {
+      const registration = (
+        await this.aircraft.registrations([aircraftId])
+      ).get(aircraftId);
+      await this.notifyRatesChanged(operatorId, reason, {
+        what: registration
+          ? `the rates of ${registration}`
+          : 'an aircraft’s rates',
+        href: `/operator/aircraft/${aircraftId}`,
+      });
+    }
+    return this.aircraftView(aircraftId);
+  }
+
+  /**
+   * Writes one aircraft's rates as new rule versions; true when any rule
+   * changed. The caller has checked who may write for `aircraftId`.
+   */
+  private async writeAircraft(
+    actor: Actor,
+    aircraftId: string,
+    dto: AircraftPricingDto,
+    reason?: string,
+  ): Promise<boolean> {
     if (dto.fixedRoutes) await this.checkFixedRoutes(dto.fixedRoutes);
     const flags = {
       taxInclusive: dto.taxInclusive,
       commissionInclusive: dto.commissionInclusive,
     };
-    await this.save(
-      user,
+    return this.save(
+      actor,
       PricingRuleScope.AIRCRAFT,
       aircraftId,
       AIRCRAFT_TYPES,
@@ -298,8 +408,8 @@ export class OperatorPricingService {
         }
         return desired;
       },
+      reason,
     );
-    return this.getAircraft(user, aircraftId);
   }
 
   // --- Internals ----------------------------------------------------------
@@ -349,9 +459,26 @@ export class OperatorPricingService {
     return operator.id;
   }
 
-  /** The aircraft must be the caller's operator's; otherwise it is not found. */
-  private async ownAircraft(user: AuthUser, aircraftId: string): Promise<void> {
-    const operatorId = await this.operatorOf(user);
+  /**
+   * Flyviman changes rates only for an approved operator (owner,
+   * 2026-11-30): unknown 404, any other status 409.
+   */
+  private async approvedOperator(operatorId: string): Promise<void> {
+    const operator = await this.operators.getById(operatorId);
+    if (operator.status !== OperatorStatus.APPROVED) {
+      throw new AppException(
+        'OPERATOR_NOT_APPROVED',
+        'Rates can be changed only for an approved operator.',
+        HttpStatus.CONFLICT,
+      );
+    }
+  }
+
+  /** The aircraft must be the operator's; otherwise it is not found. */
+  private async aircraftOf(
+    operatorId: string,
+    aircraftId: string,
+  ): Promise<void> {
     const unknown = await this.operators.unknownAircraft(operatorId, [
       aircraftId,
     ]);
@@ -361,6 +488,73 @@ export class OperatorPricingService {
         'Aircraft not found.',
         HttpStatus.NOT_FOUND,
       );
+    }
+  }
+
+  /**
+   * When a finance or super administrator last changed a rule of this scope
+   * (an operator's defaults or one aircraft's rates), from the audit trail:
+   * every write, a cleared value included, records `pricing_rule.change`
+   * against the rule closed or created.
+   */
+  private async lastChangedByFlyviman(
+    scope: PricingRuleScope,
+    scopeRef: string,
+  ): Promise<string | null> {
+    const rules = await this.prisma.pricingRule.findMany({
+      where: { scope, scopeRef },
+      select: { id: true },
+    });
+    if (rules.length === 0) return null;
+    const last = await this.prisma.auditLog.findFirst({
+      where: {
+        entityType: 'PricingRule',
+        entityId: { in: rules.map((rule) => rule.id) },
+        action: 'pricing_rule.change',
+        actorRole: { in: FLYVIMAN_ROLES },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    return last?.createdAt.toISOString() ?? null;
+  }
+
+  /**
+   * Tells the operator's administrators that Flyviman changed its rates:
+   * when, why and where to see them, never the amounts. Sent after the
+   * change has committed; a failed delivery is logged, not thrown.
+   */
+  private async notifyRatesChanged(
+    operatorId: string,
+    reason: string,
+    subject: { what: string; href: string },
+  ): Promise<void> {
+    const origin = this.config.getOrThrow<string>('WEB_ORIGIN');
+    const variables = {
+      what: subject.what,
+      date: new Date().toISOString(),
+      reason,
+      href: subject.href,
+      link: `${origin}${subject.href}`,
+    };
+    for (const administrator of await this.operators.administrators(
+      operatorId,
+    )) {
+      await this.notifications.send({
+        userId: administrator.id,
+        channel: NotificationChannel.IN_APP,
+        templateKey: 'operator.rates_changed',
+        variables,
+      });
+      if (administrator.email) {
+        await this.notifications.send({
+          userId: administrator.id,
+          channel: NotificationChannel.EMAIL,
+          templateKey: 'operator.rates_changed',
+          to: administrator.email,
+          variables,
+        });
+      }
     }
   }
 
@@ -389,15 +583,21 @@ export class OperatorPricingService {
     return byType;
   }
 
+  /**
+   * Writes the planned changes under the rule locks, each a new version with
+   * an audit record carrying the actor and, for Flyviman's changes, the
+   * reason. True when anything changed.
+   */
   private async save(
-    user: AuthUser,
+    actor: Actor,
     scope: PricingRuleScope,
     scopeRef: string,
     types: readonly PricingRuleType[],
     /** The settings wanted, given what is in force under the locks. */
     plan: (current: Map<string, RuleRow>) => Map<string, unknown>,
-  ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    reason?: string,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
       // One lock per rule key, in a fixed order so two saves never wait on
       // each other in a cycle; the in-force read then sees any save that
       // finished first (security review M2).
@@ -406,7 +606,8 @@ export class OperatorPricingService {
       }
       const now = new Date();
       const current = await this.inForce(scope, scopeRef, types, tx);
-      for (const change of planRuleChanges(current, plan(current))) {
+      const changes = planRuleChanges(current, plan(current));
+      for (const change of changes) {
         if (change.close) {
           await tx.pricingRule.update({
             where: { id: change.close.id },
@@ -422,7 +623,7 @@ export class OperatorPricingService {
                 config: change.create.config as Prisma.InputJsonValue,
                 version: change.create.version,
                 validFrom: now,
-                createdById: user.id,
+                createdById: actor.id,
               },
               select: { id: true },
             })
@@ -450,10 +651,13 @@ export class OperatorPricingService {
                   config: change.create.config,
                 } as Prisma.InputJsonValue)
               : undefined,
+            reason,
+            actor: { id: actor.id, role: actor.role },
           },
           tx,
         );
       }
+      return changes.length > 0;
     });
   }
 }
@@ -586,6 +790,7 @@ function configOf<K extends keyof RuleConfigs>(
 
 function toOperatorDto(
   rules: Map<string, RuleRow>,
+  lastChangedByFlyvimanAt: string | null,
 ): OperatorPricingResponseDto {
   const positioning = configOf(rules, 'POSITIONING');
   const waiting = configOf(rules, 'WAITING');
@@ -610,6 +815,7 @@ function toOperatorDto(
       configOf(rules, 'NAVIGATION')?.amountMinor ?? null,
     otherChargeMinor: other?.amountMinor ?? null,
     otherChargeLabel: other?.label ?? null,
+    lastChangedByFlyvimanAt,
   };
 }
 
@@ -617,6 +823,7 @@ function toAircraftDto(
   aircraftId: string,
   rules: Map<string, RuleRow>,
   names: Map<string, string>,
+  lastChangedByFlyvimanAt: string | null,
 ): AircraftPricingResponseDto {
   const rate = configOf(rules, 'HOURLY_RATE');
   const sector = configOf(rules, 'SECTOR_RATE');
@@ -638,5 +845,6 @@ function toAircraftDto(
       originName: names.get(route.originId) ?? '',
       destinationName: names.get(route.destinationId) ?? '',
     })),
+    lastChangedByFlyvimanAt,
   };
 }

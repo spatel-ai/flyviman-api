@@ -5374,7 +5374,7 @@
     },
     "/api/v1/admin/operators/{id}/pricing": {
       "get": {
-        "description": "The operator-wide defaults and each aircraft’s rate in force now, as the operator set them. Finance and super administrators only (403 for operations). 404 for an unknown operator.",
+        "description": "The operator-wide defaults and each aircraft’s rate in force now. Finance and super administrators only (403 for operations). 404 for an unknown operator.",
         "operationId": "AdminOperatorPricingController_get",
         "parameters": [
           {
@@ -5403,7 +5403,150 @@
             "cookie": []
           }
         ],
-        "summary": "An operator's rates and charges (read-only)",
+        "summary": "An operator's rates and charges",
+        "tags": [
+          "admin: pricing"
+        ]
+      },
+      "put": {
+        "description": "The same fields as `PUT /operator/pricing`, plus a reason (10 to 500 characters) kept in the audit record. 404 for an unknown operator; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. When anything changed, the operator’s administrators are told when and why, without amounts.",
+        "operationId": "AdminOperatorPricingController_setOperator",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminOperatorPricingChangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorPricingResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Set an operator's pricing defaults on its behalf (new rule versions, audited)",
+        "tags": [
+          "admin: pricing"
+        ]
+      }
+    },
+    "/api/v1/admin/operators/{id}/aircraft/{aircraftId}/pricing": {
+      "get": {
+        "description": "404 for an unknown operator, or an aircraft that is not this operator’s.",
+        "operationId": "AdminOperatorPricingController_getAircraft",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "aircraftId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AircraftPricingResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "One of an operator's aircraft's rates",
+        "tags": [
+          "admin: pricing"
+        ]
+      },
+      "put": {
+        "description": "The same fields as `PUT /operator/aircraft/:id/pricing`, plus a reason (10 to 500 characters) kept in the audit record. 404 for an unknown operator or an aircraft that is not its; 409 `OPERATOR_NOT_APPROVED` unless the operator is approved. When anything changed, the operator’s administrators are told when and why, without amounts.",
+        "operationId": "AdminOperatorPricingController_setAircraft",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "aircraftId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAircraftPricingChangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AircraftPricingResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Set one aircraft's rates on the operator's behalf (new rule versions, audited)",
         "tags": [
           "admin: pricing"
         ]
@@ -15787,6 +15930,12 @@
             "type": "string",
             "nullable": true,
             "description": "Null when no other charge is set."
+          },
+          "lastChangedByFlyvimanAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When a Flyviman finance or super administrator last changed these values on the operator’s behalf; null if never."
           }
         },
         "required": [
@@ -15805,7 +15954,8 @@
           "navigationPerFlightMinor",
           "otherChargeMinor",
           "currency",
-          "otherChargeLabel"
+          "otherChargeLabel",
+          "lastChangedByFlyvimanAt"
         ]
       },
       "OperatorPricingDto": {
@@ -16010,6 +16160,12 @@
           "currency": {
             "type": "string",
             "example": "INR"
+          },
+          "lastChangedByFlyvimanAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When a Flyviman finance or super administrator last changed this aircraft’s rate on the operator’s behalf; null if never."
           }
         },
         "required": [
@@ -16021,7 +16177,8 @@
           "sectorRateMinor",
           "fixedRoutes",
           "aircraftId",
-          "currency"
+          "currency",
+          "lastChangedByFlyvimanAt"
         ]
       },
       "FixedRouteDto": {
@@ -16871,6 +17028,12 @@
             "type": "string",
             "example": "INR"
           },
+          "lastChangedByFlyvimanAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When a Flyviman finance or super administrator last changed this aircraft’s rate on the operator’s behalf; null if never."
+          },
           "registration": {
             "type": "string",
             "example": "VT-ABC"
@@ -16900,6 +17063,7 @@
           "fixedRoutes",
           "aircraftId",
           "currency",
+          "lastChangedByFlyvimanAt",
           "registration",
           "manufacturer",
           "model",
@@ -16937,6 +17101,192 @@
           "operator",
           "aircraft",
           "aircraftTotal"
+        ]
+      },
+      "AdminOperatorPricingChangeDto": {
+        "type": "object",
+        "properties": {
+          "minBillableHours": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0.5,
+            "maximum": 12,
+            "description": "Minimum billable hours per flight.",
+            "example": 1.5
+          },
+          "positioningRateFactor": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 2,
+            "description": "Positioning and return flying, charged as this share of the hourly rate.",
+            "example": 0.8
+          },
+          "freeWithinKm": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Positioning within this distance is not charged.",
+            "example": 50
+          },
+          "landingFallbackMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Landing charge in paise, used where the airport has none on record.",
+            "example": 1500000
+          },
+          "handlingFallbackMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Handling charge per stop in paise, used where the airport has none on record.",
+            "example": 500000
+          },
+          "waitingHourlyMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Round trips: per hour on the ground between a same-day outbound and return, in paise, beyond `waitingFreeHours`. Left out: unchanged; `null` clears.",
+            "example": 2000000
+          },
+          "waitingFreeHours": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 24,
+            "description": "Hours of waiting not charged. Left out: unchanged (0 for a new waiting charge); `null` sets 0. Sent alone, it changes the free hours of the waiting charge in force; ignored when there is none.",
+            "example": 1
+          },
+          "overnightMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Round trips: per night the aircraft spends away from base, in paise. Left out: unchanged; `null` clears.",
+            "example": 5000000
+          },
+          "crewNightMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Round trips: crew allowance and accommodation per night away from base, in paise (0 when included in the overnight charge). Left out: unchanged; `null` clears.",
+            "example": 3000000
+          },
+          "minBillableHoursPer": {
+            "type": "string",
+            "enum": [
+              "LEG",
+              "DAY"
+            ],
+            "nullable": true,
+            "description": "`LEG`: each flight bills at least the minimum. `DAY`: the flights together bill at least the minimum for each day from departure to return (multi-day trips). Hourly-priced aircraft only. Left out: unchanged (`LEG` for a new minimum); `null` sets `LEG`."
+          },
+          "fuelSurchargePerFlightMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Fuel surcharge per flight of the customer, in paise. Left out: unchanged; `null` clears.",
+            "example": 500000
+          },
+          "permitPerFlightMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Permits per flight of the customer, in paise. Left out: unchanged; `null` clears.",
+            "example": 200000
+          },
+          "navigationPerFlightMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Navigation charges per flight of the customer, in paise. Left out: unchanged; `null` clears.",
+            "example": 100000
+          },
+          "otherChargeMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "One other charge per trip, in paise, shown to customers under `otherChargeLabel`. Left out: unchanged; `null` clears it and its label.",
+            "example": 300000
+          },
+          "otherChargeLabel": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 40,
+            "description": "The other charge's name, shown to customers. Required with a new other charge; left out: unchanged.",
+            "example": "Catering"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 500,
+            "description": "Why Flyviman changes the operator’s rates. Kept in the audit record and sent to the operator’s administrators.",
+            "example": "Rates agreed with the operator by email on 28 November"
+          }
+        },
+        "required": [
+          "minBillableHours",
+          "positioningRateFactor",
+          "freeWithinKm",
+          "landingFallbackMinor",
+          "handlingFallbackMinor",
+          "reason"
+        ]
+      },
+      "AdminAircraftPricingChangeDto": {
+        "type": "object",
+        "properties": {
+          "hourlyRateMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Hourly rate in paise (₹1,80,000 is 18000000).",
+            "example": 18000000
+          },
+          "taxInclusive": {
+            "type": "boolean",
+            "description": "The aircraft's rates (hourly, sector, fixed routes) already include GST. They are reduced before tax is added."
+          },
+          "commissionInclusive": {
+            "type": "boolean",
+            "description": "The aircraft's rates (hourly, sector, fixed routes) already include Flyviman's commission. They are reduced before commission is added."
+          },
+          "minBillableHours": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 0.5,
+            "maximum": 12,
+            "description": "Overrides the operator's minimum billable hours for this aircraft. Required; `null` clears the override."
+          },
+          "minBillableHoursPer": {
+            "type": "string",
+            "enum": [
+              "LEG",
+              "DAY"
+            ],
+            "nullable": true,
+            "description": "`LEG`: each flight bills at least the minimum. `DAY`: the flights together bill at least the minimum for each day from departure to return (multi-day trips). Hourly-priced aircraft only. Left out: unchanged (`LEG` for a new minimum); `null` sets `LEG`."
+          },
+          "sectorRateMinor": {
+            "type": "number",
+            "nullable": true,
+            "description": "Price per flight in paise, used when the aircraft's pricing model is `SECTOR`. Left out: unchanged; `null` clears.",
+            "example": 25000000
+          },
+          "fixedRoutes": {
+            "nullable": true,
+            "maxItems": 50,
+            "description": "Fixed prices per route, used when the aircraft's pricing model is `FIXED_ROUTE`; a route is priced in either direction and listed once. The complete list. Left out: unchanged; `null` or `[]` clears.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FixedRouteDto"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 500,
+            "description": "Why Flyviman changes the operator’s rates. Kept in the audit record and sent to the operator’s administrators.",
+            "example": "Rates agreed with the operator by email on 28 November"
+          }
+        },
+        "required": [
+          "hourlyRateMinor",
+          "taxInclusive",
+          "commissionInclusive",
+          "minBillableHours",
+          "reason"
         ]
       },
       "AuditLogResponseDto": {

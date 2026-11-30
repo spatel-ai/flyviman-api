@@ -18,7 +18,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { AircraftPricingModel } from '../../../generated/prisma/enums.js';
-import { hasHiddenCharacter } from '../../../common/validation/text.js';
+import {
+  hasHiddenCharacter,
+  IsPlainText,
+} from '../../../common/validation/text.js';
 
 /** Largest amount accepted for one input: ₹10 crore, in paise. */
 const MAX_MINOR = 10_000_000_000;
@@ -285,6 +288,15 @@ export class OperatorPricingResponseDto extends OmitType(OperatorPricingDto, [
     description: 'Null when no other charge is set.',
   })
   otherChargeLabel: string | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When a Flyviman finance or super administrator last changed these values on the operator’s behalf; null if never.',
+  })
+  lastChangedByFlyvimanAt: string | null;
 }
 
 /** A fixed price for one route, flown in either direction. */
@@ -420,6 +432,15 @@ export class AircraftPricingResponseDto extends AircraftPricingDto {
     description: 'Empty when none is set.',
   })
   declare fixedRoutes: FixedRouteResponseDto[];
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'When a Flyviman finance or super administrator last changed this aircraft’s rate on the operator’s behalf; null if never.',
+  })
+  lastChangedByFlyvimanAt: string | null;
 }
 
 /** One aircraft's rate in the internal read, with what identifies it. */
@@ -460,4 +481,41 @@ export class AdminOperatorPricingDto {
 
   @ApiProperty({ description: 'All of the operator’s aircraft.' })
   aircraftTotal: number;
+}
+
+const REASON_DOC = {
+  minLength: 10,
+  maxLength: 500,
+  description:
+    'Why Flyviman changes the operator’s rates. Kept in the audit record and sent to the operator’s administrators.',
+  example: 'Rates agreed with the operator by email on 28 November',
+};
+
+/** Why a change is made on the operator's behalf: plain text (line breaks allowed), 10 to 500 characters. */
+function Reason() {
+  return function (target: object, key: string) {
+    ApiProperty(REASON_DOC)(target, key);
+    Transform(({ value }: { value: unknown }) =>
+      typeof value === 'string' ? value.trim() : value,
+    )(target, key);
+    IsString()(target, key);
+    IsPlainText()(target, key);
+    MinLength(10)(target, key);
+    MaxLength(500)(target, key);
+  };
+}
+
+/**
+ * A finance or super administrator's change to an operator's defaults on
+ * its behalf (CR-3 F3): the operator's own fields, plus a reason.
+ */
+export class AdminOperatorPricingChangeDto extends OperatorPricingDto {
+  @Reason()
+  reason!: string;
+}
+
+/** A finance or super administrator's change to one aircraft's rate, with a reason. */
+export class AdminAircraftPricingChangeDto extends AircraftPricingDto {
+  @Reason()
+  reason!: string;
 }
