@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs';
+import type { Readable } from 'node:stream';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -83,6 +85,11 @@ export class MockStorageProvider extends StorageProvider {
     } catch {
       return null;
     }
+  }
+
+  async read(key: string): Promise<Readable | null> {
+    if (!(await this.stat(key))) return null;
+    return createReadStream(this.pathFor(key));
   }
 
   async delete(key: string): Promise<void> {

@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuditService } from '../audit/audit.service.js';
+import type { DocumentsService } from '../documents/documents.service.js';
 import { AdminContentService } from './admin-content.service.js';
 
 // Validation runs before the database is touched.
 const service = new AdminContentService(
   {} as PrismaService,
   {} as AuditService,
+  {} as DocumentsService,
 );
 
 const WELCOME = 'customer.welcome';
@@ -74,7 +76,14 @@ describe('updateTemplate version check', () => {
     const prisma = {
       $transaction: (run: (t: typeof tx) => unknown) => run(tx),
     } as unknown as PrismaService;
-    return { tx, service: new AdminContentService(prisma, {} as AuditService) };
+    return {
+      tx,
+      service: new AdminContentService(
+        prisma,
+        {} as AuditService,
+        {} as DocumentsService,
+      ),
+    };
   }
 
   const change = (baseVersion: number) => ({
@@ -101,4 +110,59 @@ describe('updateTemplate version check', () => {
       expect(tx.notificationTemplate.upsert).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('offer fields', () => {
+  function offers(promotion: { id: string } | null = null) {
+    const tx = {
+      promotion: { findUnique: vi.fn().mockResolvedValue(promotion) },
+      contentItem: { create: vi.fn() },
+    };
+    const prisma = {
+      $transaction: (run: (t: typeof tx) => unknown) => run(tx),
+    } as unknown as PrismaService;
+    return new AdminContentService(
+      prisma,
+      {} as AuditService,
+      {} as DocumentsService,
+    );
+  }
+
+  async function issues(input: Parameters<AdminContentService['create']>[1]) {
+    try {
+      await offers().create('OFFER', input);
+    } catch (error) {
+      const e = error as { code: string; details: { field: string }[] };
+      return { code: e.code, fields: e.details.map((d) => d.field) };
+    }
+    return null;
+  }
+
+  it('refuses an external or unknown button path', async () => {
+    expect(
+      await issues({ title: 'a', body: 'b', ctaPath: '//evil.com' }),
+    ).toEqual({
+      code: 'VALIDATION_ERROR',
+      fields: ['ctaPath'],
+    });
+    expect(
+      (await issues({ title: 'a', body: 'b', ctaPath: '/account' }))?.fields,
+    ).toEqual(['ctaPath']);
+  });
+
+  it('refuses a long body, an unknown code and a backwards window', async () => {
+    const result = await issues({
+      title: 'a',
+      body: 'x'.repeat(201),
+      promoCode: 'NOPE',
+      startsAt: '2026-12-02T00:00:00Z',
+      endsAt: '2026-12-01T00:00:00Z',
+    });
+    expect(result?.fields.sort()).toEqual(['body', 'endsAt', 'promoCode']);
+  });
+
+  it('needs a picture, label and path to publish', async () => {
+    const result = await issues({ title: 'a', body: 'b', published: true });
+    expect(result?.fields).toEqual(['imageFileId', 'ctaLabel', 'ctaPath']);
+  });
 });

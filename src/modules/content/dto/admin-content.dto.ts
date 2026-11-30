@@ -1,10 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -43,6 +46,33 @@ export class ContentItemResponseDto {
 
   @ApiProperty({ format: 'date-time' })
   updatedAt: string;
+
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    type: String,
+    description: 'Offers only: the uploaded picture.',
+  })
+  imageFileId: string | null;
+
+  @ApiProperty({ nullable: true, type: String, description: 'Offers only.' })
+  ctaLabel: string | null;
+
+  @ApiProperty({ nullable: true, type: String, description: 'Offers only.' })
+  ctaPath: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Offers only: the code of the promotion advertised.',
+  })
+  promoCode: string | null;
+
+  @ApiProperty({ format: 'date-time', nullable: true, type: String })
+  startsAt: string | null;
+
+  @ApiProperty({ format: 'date-time', nullable: true, type: String })
+  endsAt: string | null;
 }
 
 export class CreateContentItemDto {
@@ -238,4 +268,90 @@ export class UpdateNotificationTemplateDto {
   @Min(0)
   @Max(1000000)
   baseVersion: number;
+}
+
+const OFFER_FIELDS =
+  'A published offer needs a picture, a button label and a button path; `body` is one line, up to 200 characters.';
+
+export class CreateOfferDto extends CreateContentItemDto {
+  @ApiPropertyOptional({ format: 'uuid', description: OFFER_FIELDS })
+  @IsOptional()
+  @IsUUID()
+  imageFileId?: string;
+
+  @ApiPropertyOptional({ maxLength: 40, example: 'Search charters' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  @IsPlainText()
+  ctaLabel?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 200,
+    example: '/search?category=CHARTER',
+    description: 'A path on this site: starts with `/`, known section.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  ctaPath?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 40,
+    example: 'WINTER10',
+    description:
+      'Code of an existing promotion to show on the offer; 400 if unknown.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,40}$/)
+  promoCode?: string;
+
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  startsAt?: string;
+
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  endsAt?: string;
+}
+
+export class UpdateOfferDto extends UpdateContentItemDto {
+  @ApiPropertyOptional({ nullable: true, type: String, format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  imageFileId?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 40 })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  @IsPlainText()
+  ctaLabel?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  ctaPath?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, maxLength: 40 })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,40}$/)
+  promoCode?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  startsAt?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String, format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  endsAt?: string | null;
 }
