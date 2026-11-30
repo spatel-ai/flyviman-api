@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { requestContext } from '../../common/context/request-context.js';
+import type { Role } from '../../generated/prisma/enums.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuditService } from '../audit/audit.service.js';
 import type { DocumentsService } from '../documents/documents.service.js';
@@ -113,7 +115,15 @@ describe('updateTemplate version check', () => {
 });
 
 describe('offer fields', () => {
-  function offers(promotion: { id: string } | null = null) {
+  const DAY = 86_400_000;
+  const LIVE = {
+    id: 'promo-live',
+    endedAt: null,
+    startsAt: new Date(Date.now() - DAY),
+    endsAt: new Date(Date.now() + DAY),
+  };
+
+  function offers(promotion: object | null = null) {
     const tx = {
       promotion: { findUnique: vi.fn().mockResolvedValue(promotion) },
       contentItem: { create: vi.fn() },
@@ -121,19 +131,47 @@ describe('offer fields', () => {
     const prisma = {
       $transaction: (run: (t: typeof tx) => unknown) => run(tx),
     } as unknown as PrismaService;
-    return new AdminContentService(
-      prisma,
-      {} as AuditService,
-      {} as DocumentsService,
+    return {
+      tx,
+      service: new AdminContentService(
+        prisma,
+        {} as AuditService,
+        {} as DocumentsService,
+      ),
+    };
+  }
+
+  /** Runs as a signed-in caller with `role`, or as nobody. */
+  function as<T>(role: Role | null, run: () => Promise<T>): Promise<T> {
+    return requestContext.run(
+      {
+        requestId: 'r',
+        ipAddress: null,
+        ...(role ? { actor: { id: 'u', role } } : {}),
+      },
+      run,
     );
   }
 
-  async function issues(input: Parameters<AdminContentService['create']>[1]) {
+  async function issues(
+    input: Parameters<AdminContentService['create']>[1],
+    promotion: object | null = null,
+    role: Role | null = 'SUPER_ADMIN',
+  ) {
     try {
-      await offers().create('OFFER', input);
+      await as(role, () => offers(promotion).service.create('OFFER', input));
     } catch (error) {
-      const e = error as { code: string; details: { field: string }[] };
-      return { code: e.code, fields: e.details.map((d) => d.field) };
+      const e = error as {
+        code: string;
+        status: number;
+        details: { field: string; issue: string }[];
+      };
+      return {
+        code: e.code,
+        status: e.status,
+        fields: e.details.map((d) => d.field),
+        texts: e.details.map((d) => d.issue),
+      };
     }
     return null;
   }
@@ -141,7 +179,7 @@ describe('offer fields', () => {
   it('refuses an external or unknown button path', async () => {
     expect(
       await issues({ title: 'a', body: 'b', ctaPath: '//evil.com' }),
-    ).toEqual({
+    ).toMatchObject({
       code: 'VALIDATION_ERROR',
       fields: ['ctaPath'],
     });
@@ -164,5 +202,46 @@ describe('offer fields', () => {
   it('needs a picture, label and path to publish', async () => {
     const result = await issues({ title: 'a', body: 'b', published: true });
     expect(result?.fields).toEqual(['imageFileId', 'ctaLabel', 'ctaPath']);
+  });
+
+  it.each(['OPS', null] as const)(
+    'refuses a promotion code from %s with 403, before looking it up',
+    async (role) => {
+      const { tx, service } = offers(LIVE);
+      const refusal = await as(role, () =>
+        service.create('OFFER', { title: 'a', body: 'b', promoCode: 'WIN' }),
+      ).catch((error: { code: string; status: number }) => error);
+      expect(refusal).toMatchObject({ code: 'FORBIDDEN', status: 403 });
+      expect(tx.promotion.findUnique).not.toHaveBeenCalled();
+    },
+  );
+
+  it('gives one answer for an unknown code and one that is not running', async () => {
+    const unknown = await issues({ title: 'a', body: 'b', promoCode: 'X' });
+    for (const notLive of [
+      { ...LIVE, endedAt: new Date() },
+      { ...LIVE, startsAt: new Date(Date.now() + DAY) },
+      { ...LIVE, endsAt: new Date(Date.now() - 1000) },
+    ]) {
+      expect(
+        await issues({ title: 'a', body: 'b', promoCode: 'X' }, notLive),
+      ).toEqual(unknown);
+    }
+    expect(unknown).toMatchObject({ status: 400, fields: ['promoCode'] });
+  });
+
+  it('links a running promotion for a super administrator', async () => {
+    const { tx, service } = offers(LIVE);
+    await as('SUPER_ADMIN', () =>
+      service.create('OFFER', { title: 'a', body: 'b', promoCode: 'win' }),
+    ).catch(() => undefined); // the audit stub is empty; the link is what counts
+    expect(tx.promotion.findUnique).toHaveBeenCalledWith({
+      where: { code: 'WIN' },
+    });
+    expect(tx.contentItem.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ promotionId: LIVE.id }),
+      }),
+    );
   });
 });

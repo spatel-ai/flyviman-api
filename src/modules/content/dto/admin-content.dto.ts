@@ -301,7 +301,7 @@ export class CreateOfferDto extends CreateContentItemDto {
     maxLength: 40,
     example: 'WINTER10',
     description:
-      'Code of an existing promotion to show on the offer; 400 if unknown.',
+      'Super administrator only (403 otherwise): the code of a promotion running now, shown on the offer; 400 if unknown or not running.',
   })
   @IsOptional()
   @IsString()

@@ -7,6 +7,7 @@ import {
   ContentKind,
   FilePurpose,
   type NotificationChannel,
+  Role,
 } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -55,7 +56,7 @@ function slugFrom(title: string): string {
 }
 
 /** What an audit record keeps of a banner or question: public copy only. */
-function snapshot(item: ContentItem) {
+function snapshot(item: ContentItemWithCode) {
   return {
     slug: item.slug,
     title: item.title,
@@ -67,6 +68,7 @@ function snapshot(item: ContentItem) {
     ctaLabel: item.ctaLabel,
     ctaPath: item.ctaPath,
     promotionId: item.promotionId,
+    promoCode: item.promotion?.code ?? null,
     startsAt: item.startsAt?.toISOString() ?? null,
     endsAt: item.endsAt?.toISOString() ?? null,
   };
@@ -77,6 +79,20 @@ type ContentItemWithCode = ContentItem & {
 };
 
 const isoDay = () => new Date().toISOString().slice(0, 10);
+
+/** Started, not ended early and not past its end (as `listOffers` shows). */
+function isRunning(promotion: {
+  endedAt: Date | null;
+  startsAt: Date;
+  endsAt: Date;
+}): boolean {
+  const now = new Date();
+  return (
+    promotion.endedAt === null &&
+    promotion.startsAt <= now &&
+    promotion.endsAt > now
+  );
+}
 
 @Injectable()
 export class AdminContentService {
@@ -139,12 +155,34 @@ export class AdminContentService {
     }
     if (input.promoCode !== undefined) {
       const code = input.promoCode?.trim().toUpperCase();
-      if (!code) {
+      // Only a super administrator links a promotion: operations cannot see
+      // promotions, so they may neither probe codes nor publish one.
+      if (requestContext.get()?.actor?.role !== Role.SUPER_ADMIN) {
+        if (code || before?.promotionId) {
+          throw new AppException(
+            'FORBIDDEN',
+            'Only a super administrator can link a promotion code.',
+            HttpStatus.FORBIDDEN,
+            [{ field: 'promoCode', issue: 'super administrator only' }],
+          );
+        }
+      } else if (!code) {
         data.promotionId = null;
       } else {
         const promotion = await tx.promotion.findUnique({ where: { code } });
-        if (promotion) data.promotionId = promotion.id;
-        else issues.push({ field: 'promoCode', issue: 'No such promotion.' });
+        // Unknown and not running read the same. The link already held may
+        // stay when its promotion has since ended.
+        if (
+          promotion &&
+          (promotion.id === before?.promotionId || isRunning(promotion))
+        ) {
+          data.promotionId = promotion.id;
+        } else {
+          issues.push({
+            field: 'promoCode',
+            issue: 'No promotion with this code is running now.',
+          });
+        }
       }
     }
     if (input.imageFileId !== undefined) {
@@ -273,7 +311,10 @@ export class AdminContentService {
   ): Promise<ContentItemWithCode> {
     const { item, before } = await this.guardImageUnique(() =>
       this.prisma.$transaction(async (tx) => {
-        const before = await tx.contentItem.findFirst({ where: { id, kind } });
+        const before = await tx.contentItem.findFirst({
+          where: { id, kind },
+          include: { promotion: { select: { code: true } } },
+        });
         if (!before) throw notFound('Entry');
         let publishedAt = before.publishedAt;
         if (input.published === true && !publishedAt) publishedAt = new Date();
@@ -318,7 +359,10 @@ export class AdminContentService {
 
   async remove(kind: ManagedKind, id: string): Promise<void> {
     const imageFileId = await this.prisma.$transaction(async (tx) => {
-      const before = await tx.contentItem.findFirst({ where: { id, kind } });
+      const before = await tx.contentItem.findFirst({
+        where: { id, kind },
+        include: { promotion: { select: { code: true } } },
+      });
       if (!before) throw notFound('Entry');
       await tx.contentItem.delete({ where: { id } });
       await this.audit.record(

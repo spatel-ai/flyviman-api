@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { describe, expect, it, vi } from 'vitest';
+import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { AircraftService } from '../aircraft/aircraft.service.js';
 import type { AuditService } from '../audit/audit.service.js';
@@ -142,6 +143,27 @@ describe('OperatorPricingService, changes made by Flyviman', () => {
         link: `https://flyviman.test/operator/aircraft/${AIRCRAFT_ID}`,
       });
     }
+  });
+
+  it('keeps the saved change when telling the operator fails, and logs only a code', async () => {
+    const { tx, notifications, service } = setup();
+    notifications.send.mockRejectedValue(new Error(`mail to x@y.z: ${REASON}`));
+    const logged = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    await expect(
+      service.adminSetAircraft(FINANCE, OPERATOR_ID, AIRCRAFT_ID, {
+        ...AIRCRAFT_BODY,
+        reason: REASON,
+      }),
+    ).resolves.toBeDefined();
+    expect(tx.pricingRule.create).toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledOnce();
+    const line = String(logged.mock.calls[0][0]);
+    expect(line).toContain('RATES_CHANGED_NOTICE_FAILED');
+    expect(line).not.toContain('x@y.z');
+    expect(line).not.toContain(REASON);
+    logged.mockRestore();
   });
 
   it('writes nothing and tells no one when the values sent are those in force', async () => {

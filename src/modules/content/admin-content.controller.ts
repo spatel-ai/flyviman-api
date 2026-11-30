@@ -154,7 +154,7 @@ export class AdminOffersController {
   @ApiOperation({
     summary: 'Create an offer',
     description:
-      'A draft unless `published` is true. Upload the picture first (`POST /documents/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` must be an existing promotion (400 otherwise). Publishing needs a picture, button label and path. Audited.',
+      'A draft unless `published` is true. Upload the picture first (`POST /documents/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.',
   })
   @ApiCreatedResponse({ type: ContentItemResponseDto })
   async create(@Body() body: CreateOfferDto) {
@@ -166,7 +166,7 @@ export class AdminOffersController {
   @ApiOperation({
     summary: 'Change, publish or unpublish an offer',
     description:
-      'A replaced picture is deleted. Send `null` to clear an optional field. Audited with the values before and after.',
+      'A replaced picture is deleted. Send `null` to clear an optional field. Only a super administrator may set, change or clear `promoCode` (403 `FORBIDDEN` for operations); a new code must name a promotion running now (400 otherwise). Audited with the values before and after, including the linked code.',
   })
   @ApiOkResponse({ type: ContentItemResponseDto })
   async update(

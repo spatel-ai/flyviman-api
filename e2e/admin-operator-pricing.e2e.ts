@@ -212,6 +212,46 @@ test.describe('admin changes to operator rates', () => {
     });
   });
 
+  test('a suspended administrator of the operator is not told', async ({
+    request,
+    playwright,
+    baseURL,
+  }) => {
+    await listedJet({ request, playwright, baseURL });
+    const operatorId = await operatorIdOf(request);
+    const userId = await withPrisma(async (prisma) => {
+      const member = await prisma.operatorMember.findFirstOrThrow({
+        where: { operatorId },
+        select: { userId: true },
+      });
+      await prisma.user.update({
+        where: { id: member.userId },
+        data: { status: 'SUSPENDED' },
+      });
+      return member.userId;
+    });
+    const admin = await staff(playwright, baseURL, 'superAdmin');
+    const saved = await admin.put(`admin/operators/${operatorId}/pricing`, {
+      headers: await csrfHeaders(admin),
+      data: {
+        minBillableHours: 4,
+        positioningRateFactor: null,
+        freeWithinKm: null,
+        landingFallbackMinor: 700_000,
+        handlingFallbackMinor: null,
+        reason: REASON,
+      },
+    });
+    expect(saved.status()).toBe(200);
+    expect((await saved.json()).data.lastChangedByFlyvimanAt).not.toBeNull();
+    const told = await withPrisma((prisma) =>
+      prisma.notification.count({
+        where: { userId, templateKey: 'operator.rates_changed' },
+      }),
+    );
+    expect(told).toBe(0);
+  });
+
   test('a change without a reason, or with too short a reason, is refused', async ({
     request,
     playwright,

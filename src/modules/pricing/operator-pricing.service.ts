@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppException } from '../../common/errors/app.exception.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -81,6 +81,8 @@ const RULE_SELECT = {
  */
 @Injectable()
 export class OperatorPricingService {
+  private readonly logger = new Logger(OperatorPricingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly operators: OperatorsService,
@@ -522,39 +524,46 @@ export class OperatorPricingService {
   /**
    * Tells the operator's administrators that Flyviman changed its rates:
    * when, why and where to see them, never the amounts. Sent after the
-   * change has committed; a failed delivery is logged, not thrown.
+   * change has committed, so a failure is logged as a code, never thrown:
+   * the saved change stands.
    */
   private async notifyRatesChanged(
     operatorId: string,
     reason: string,
     subject: { what: string; href: string },
   ): Promise<void> {
-    const origin = this.config.getOrThrow<string>('WEB_ORIGIN');
-    const variables = {
-      what: subject.what,
-      date: new Date().toISOString(),
-      reason,
-      href: subject.href,
-      link: `${origin}${subject.href}`,
-    };
-    for (const administrator of await this.operators.administrators(
-      operatorId,
-    )) {
-      await this.notifications.send({
-        userId: administrator.id,
-        channel: NotificationChannel.IN_APP,
-        templateKey: 'operator.rates_changed',
-        variables,
-      });
-      if (administrator.email) {
+    try {
+      const origin = this.config.getOrThrow<string>('WEB_ORIGIN');
+      const variables = {
+        what: subject.what,
+        date: new Date().toISOString(),
+        reason,
+        href: subject.href,
+        link: `${origin}${subject.href}`,
+      };
+      for (const administrator of await this.operators.administrators(
+        operatorId,
+      )) {
         await this.notifications.send({
           userId: administrator.id,
-          channel: NotificationChannel.EMAIL,
+          channel: NotificationChannel.IN_APP,
           templateKey: 'operator.rates_changed',
-          to: administrator.email,
           variables,
         });
+        if (administrator.email) {
+          await this.notifications.send({
+            userId: administrator.id,
+            channel: NotificationChannel.EMAIL,
+            templateKey: 'operator.rates_changed',
+            to: administrator.email,
+            variables,
+          });
+        }
       }
+    } catch (error) {
+      this.logger.error(
+        `RATES_CHANGED_NOTICE_FAILED: ${error instanceof Error ? error.name : 'unknown error'}`,
+      );
     }
   }
 

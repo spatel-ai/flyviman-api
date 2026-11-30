@@ -2,12 +2,15 @@ import {
   Controller,
   Get,
   Header,
+  HttpStatus,
+  Logger,
   Param,
   ParseUUIDPipe,
   Res,
 } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { requestContext } from '../../common/context/request-context.js';
 import { Public } from '../auth/auth.decorators.js';
 import { ContentService } from './content.service.js';
 import {
@@ -23,6 +26,8 @@ const PUBLIC_CACHE = 'public, max-age=60, stale-while-revalidate=300';
 @Public()
 @Controller('content')
 export class ContentController {
+  private readonly logger = new Logger(ContentController.name);
+
   constructor(private readonly content: ContentService) {}
 
   @Get('policies/:slug')
@@ -87,6 +92,27 @@ export class ContentController {
     @Res() response: Response,
   ): Promise<void> {
     const { stream, contentType } = await this.content.offerImage(fileId);
+    const requestId = requestContext.get()?.requestId ?? null;
+    // The file can vanish between the lookup and the read: answer 404 if
+    // nothing was sent yet (and not cached), otherwise cut the response.
+    stream.on('error', () => {
+      this.logger.warn('An offer image could not be read.');
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
+      for (const name of ['Cache-Control', 'Content-Type']) {
+        response.removeHeader(name);
+      }
+      response.status(HttpStatus.NOT_FOUND).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: 'Image not found.',
+          details: [],
+          requestId,
+        },
+      });
+    });
     response.setHeader('Cache-Control', 'public, max-age=86400, immutable');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     // The web app, on another origin, shows these in an <img>.

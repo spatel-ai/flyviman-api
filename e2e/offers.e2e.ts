@@ -18,7 +18,7 @@ const DAY = 86_400_000;
 async function as(
   playwright: Playwright,
   baseURL: string | undefined,
-  account: 'ops' | 'finance' | 'operatorAdmin',
+  account: 'ops' | 'finance' | 'operatorAdmin' | 'superAdmin',
 ) {
   const context = await playwright.request.newContext({ baseURL });
   await signIn(context, account);
@@ -107,7 +107,7 @@ test.describe('offers', () => {
     baseURL,
     request,
   }) => {
-    const ops = await as(playwright, baseURL, 'ops');
+    const ops = await as(playwright, baseURL, 'superAdmin');
     const code = await makePromotion(null);
     const offer = await createOffer(ops, { promoCode: code.toLowerCase() });
     try {
@@ -185,24 +185,106 @@ test.describe('offers', () => {
     }
   });
 
-  test('an ended or unknown promotion hides or refuses', async ({
+  test('an offer hides once its promotion ends', async ({
     playwright,
     baseURL,
     request,
   }) => {
-    const ops = await as(playwright, baseURL, 'ops');
-    const code = await makePromotion(new Date());
-    const ended = await createOffer(ops, { promoCode: code });
+    const admin = await as(playwright, baseURL, 'superAdmin');
+    const code = await makePromotion(null);
+    const offer = await createOffer(admin, { promoCode: code });
     try {
-      expect(await shown(request)).not.toContain(ended.id);
+      expect(await shown(request)).toContain(offer.id);
+      await withPrisma((prisma) =>
+        prisma.promotion.update({
+          where: { code },
+          data: { endedAt: new Date() },
+        }),
+      );
+      expect(await shown(request)).not.toContain(offer.id);
+      // The link already held survives other edits.
+      const edited = await admin.patch(`admin/content/offers/${offer.id}`, {
+        headers: await csrfHeaders(admin),
+        data: { title: 'Edited', promoCode: code },
+      });
+      expect(edited.status(), await edited.text()).toBe(200);
     } finally {
-      await removeOffer(ops, ended.id);
+      await removeOffer(admin, offer.id);
     }
-    const unknown = await ops.post('admin/content/offers', {
-      headers: await csrfHeaders(ops),
-      data: { title: 'x', body: 'y', promoCode: 'NOSUCHCODE' },
-    });
-    expect(unknown.status()).toBe(400);
+  });
+
+  test('only a super administrator links a promotion, and only a running one', async ({
+    playwright,
+    baseURL,
+  }) => {
+    const ops = await as(playwright, baseURL, 'ops');
+    const admin = await as(playwright, baseURL, 'superAdmin');
+    const live = await makePromotion(null);
+    const ended = await makePromotion(new Date());
+    const headers = await csrfHeaders(admin);
+
+    // Operations cannot link, change or clear a code, nor learn which exist.
+    for (const promoCode of [live, 'NOSUCHCODE']) {
+      const refused = await ops.post('admin/content/offers', {
+        headers: await csrfHeaders(ops),
+        data: { title: 'x', body: 'y', promoCode },
+      });
+      expect(refused.status()).toBe(403);
+      expect((await refused.json()).error.code).toBe('FORBIDDEN');
+    }
+
+    // Unknown and not running read the same.
+    const answers: unknown[] = [];
+    for (const promoCode of ['NOSUCHCODE', ended]) {
+      const response = await admin.post('admin/content/offers', {
+        headers,
+        data: { title: 'x', body: 'y', promoCode },
+      });
+      expect(response.status()).toBe(400);
+      const { error } = await response.json();
+      answers.push({ code: error.code, details: error.details });
+    }
+    expect(answers[1]).toEqual(answers[0]);
+
+    const offer = await createOffer(admin, { promoCode: live });
+    try {
+      const create = await withPrisma((prisma) =>
+        prisma.auditLog.findFirstOrThrow({
+          where: { entityId: offer.id, action: 'content.offer.create' },
+        }),
+      );
+      expect(create.after).toMatchObject({ promoCode: live });
+
+      const opsHeaders = await csrfHeaders(ops);
+      const clear = await ops.patch(`admin/content/offers/${offer.id}`, {
+        headers: opsHeaders,
+        data: { promoCode: null },
+      });
+      expect(clear.status()).toBe(403);
+      // Other fields stay theirs to edit.
+      const retitled = await ops.patch(`admin/content/offers/${offer.id}`, {
+        headers: opsHeaders,
+        data: { title: 'Retitled' },
+      });
+      expect(retitled.status()).toBe(200);
+      expect((await retitled.json()).data.promoCode).toBe(live);
+
+      const unlinked = await admin.patch(`admin/content/offers/${offer.id}`, {
+        headers,
+        data: { promoCode: null },
+      });
+      expect(unlinked.status()).toBe(200);
+      const update = await withPrisma((prisma) =>
+        prisma.auditLog.findFirstOrThrow({
+          where: { entityId: offer.id, action: 'content.offer.update' },
+          orderBy: { createdAt: 'desc' },
+        }),
+      );
+      expect(update.before).toMatchObject({ promoCode: live });
+      expect(update.after).toMatchObject({ promoCode: null });
+    } finally {
+      await removeOffer(admin, offer.id);
+    }
   });
 
   test('an offer whose picture is missing from storage is hidden', async ({

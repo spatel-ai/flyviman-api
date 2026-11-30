@@ -440,12 +440,21 @@ export class OperatorsService implements OnModuleInit {
     }));
   }
 
-  /** The operator's administrators, who receive fleet notifications. */
+  /**
+   * The operator's administrators, who receive fleet notifications; never
+   * a suspended or erased account.
+   */
   async administrators(
     operatorId: string,
   ): Promise<{ id: string; email: string | null }[]> {
     const members = await this.prisma.operatorMember.findMany({
-      where: { operatorId, user: { role: Role.OPERATOR_ADMIN } },
+      where: {
+        operatorId,
+        user: {
+          role: Role.OPERATOR_ADMIN,
+          status: { notIn: [UserStatus.SUSPENDED, UserStatus.ERASED] },
+        },
+      },
       select: { user: { select: { id: true, email: true } } },
     });
     return members.map((member) => member.user);

@@ -1068,7 +1068,7 @@
         ]
       },
       "post": {
-        "description": "A draft unless `published` is true. Upload the picture first (`POST /documents/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` must be an existing promotion (400 otherwise). Publishing needs a picture, button label and path. Audited.",
+        "description": "A draft unless `published` is true. Upload the picture first (`POST /documents/presign` with purpose `MARKETING_IMAGE`, JPEG or PNG) and send its `fileId` as `imageFileId`. `ctaPath` must be a page on this site; `promoCode` is for a super administrator only (403 `FORBIDDEN` for operations) and must name a promotion running now (400 otherwise). Publishing needs a picture, button label and path. Audited.",
         "operationId": "AdminOffersController_create",
         "parameters": [],
         "requestBody": {
@@ -1106,7 +1106,7 @@
     },
     "/api/v1/admin/content/offers/{id}": {
       "patch": {
-        "description": "A replaced picture is deleted. Send `null` to clear an optional field. Audited with the values before and after.",
+        "description": "A replaced picture is deleted. Send `null` to clear an optional field. Only a super administrator may set, change or clear `promoCode` (403 `FORBIDDEN` for operations); a new code must name a promotion running now (400 otherwise). Audited with the values before and after, including the linked code.",
         "operationId": "AdminOffersController_update",
         "parameters": [
           {
@@ -11583,7 +11583,7 @@
             "type": "string",
             "maxLength": 40,
             "example": "WINTER10",
-            "description": "Code of an existing promotion to show on the offer; 400 if unknown."
+            "description": "Super administrator only (403 otherwise): the code of a promotion running now, shown on the offer; 400 if unknown or not running."
           },
           "startsAt": {
             "type": "string",

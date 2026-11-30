@@ -13,6 +13,19 @@ describe('gate', () => {
     'see www.example.org',
     'go to flyviman.com/charter',
     'Priced at 120,000',
+    // Any host with a path, whatever its ending.
+    'book at cheap-jets.travel/deals',
+    'see flights.aero/offers',
+    'http://10.0.0.1',
+    // Amounts in words.
+    'about five lakh',
+    'two and a half crore',
+    'a few lakhs per hour',
+    'twenty thousand rupees',
+    'fifty thousand INR',
+    'ten million Rs',
+    'a hundred ₹',
+    'three crores',
   ])('replaces %s with the fallback and a search action', (text) => {
     expect(breaksTheRules(text)).toBe(true);
     const out = gate({ text, actions: [{ kind: 'WHATSAPP' }] });
@@ -20,6 +33,12 @@ describe('gate', () => {
     expect(out.actions.map((a) => a.kind)).toEqual(['SEARCH']);
     expect(out.text).not.toContain(text);
   });
+
+  it.each([
+    'Empty legs are one-way flights that would otherwise fly empty.',
+    'A thousand thanks for asking. Search your route to see options.',
+    'Most charters seat four to eight people.',
+  ])('keeps %s', (text) => expect(breaksTheRules(text)).toBe(false));
 
   it('keeps a clean reply, maps actions to our own links and drops repeats', () => {
     const out = gate({
