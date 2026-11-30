@@ -61,6 +61,33 @@ export class ConsentsService {
     });
   }
 
+  /** Whether the user has ever accepted a consent of this type. */
+  async hasAccepted(userId: string, type: ConsentType): Promise<boolean> {
+    const found = await this.prisma.consent.findFirst({
+      where: { userId, type },
+      select: { id: true },
+    });
+    return found !== null;
+  }
+
+  /**
+   * Refuses (400, as `record` would) unless both the terms and the privacy
+   * policy are published: for a caller that must check before a step it
+   * cannot undo, such as using an emailed link.
+   */
+  async assertRegistrationPoliciesPublished(): Promise<void> {
+    for (const type of [ConsentType.TERMS, ConsentType.PRIVACY]) {
+      if (!(await this.content.findPolicy(POLICY_SLUG[type]!))) {
+        throw new AppException(
+          'VALIDATION_ERROR',
+          'This policy is not published yet.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'version', issue: 'is required' }],
+        );
+      }
+    }
+  }
+
   /** Terms and privacy together, as accepted at registration. */
   async recordRegistration(
     userId: string,

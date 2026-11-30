@@ -184,7 +184,7 @@
     },
     "/api/v1/auth/password/reset": {
       "post": {
-        "description": "Also used to accept a staff invitation. The link works once, and every existing session is ended.",
+        "description": "Also used to accept a staff invitation. The link works once, and every existing session is ended. An operator administrator added by Flyviman accepts the terms and the privacy policy here: without `acceptTerms: true` the answer is 400 `VALIDATION_ERROR` (field `acceptTerms`) and the link keeps working; with it, both consents are recorded for the invitee with the password.",
         "operationId": "AuthController_resetPassword",
         "parameters": [],
         "requestBody": {
@@ -2354,6 +2354,100 @@
           }
         ],
         "summary": "List operators",
+        "tags": [
+          "admin: operators"
+        ]
+      },
+      "post": {
+        "description": "Creates the operator in `DRAFT`, its administrator (`OPERATOR_ADMIN`, `PENDING_VERIFICATION`, no password) and the membership in one transaction, audited as `operator.create_by_admin` with the caller as actor, then emails the administrator a single-use link valid 72 hours (`/reset-password?token=…&terms=1`). Accepting it sets the password and records the terms and privacy consents for the administrator (`POST /auth/password/reset` with `acceptTerms: true`). The administrator then completes the profile and documents, and the operator is reviewed as after a self-registration. 409 `USER_ALREADY_EXISTS` when the email has an account (with `details` `operatorId` when that account belongs to an operator); 409 `OPERATOR_ALREADY_EXISTS` when another operator has the GSTIN or registration number, compared ignoring case, spaces and punctuation (`details`: the field, and `operatorId`). A repeat with the same `Idempotency-Key` and body returns the first answer.",
+        "operationId": "AdminOperatorsController_create",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A UUID, new for each operator added and reused on retry.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOperatorDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOperatorDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Add an operator and invite its administrator",
+        "tags": [
+          "admin: operators"
+        ]
+      }
+    },
+    "/api/v1/admin/operators/{id}/resend-invite": {
+      "post": {
+        "description": "A new link, valid 72 hours; the one sent before stops working. Only while `invitePending` (409 `OPERATOR_INVITE_NOT_PENDING` once the administrator has accepted, or their account is suspended). At most 5 invitation emails per operator per hour, the first one included (429 `RATE_LIMITED`). Audited as `operator.reinvite`. A repeat with the same `Idempotency-Key` returns the first answer and sends nothing.",
+        "operationId": "AdminOperatorsController_resendInvite",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A UUID, new for each resend and reused on retry.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOperatorDetailDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Send the administrator's invitation again",
         "tags": [
           "admin: operators"
         ]
@@ -10990,6 +11084,10 @@
             "type": "string",
             "format": "password",
             "minLength": 12
+          },
+          "acceptTerms": {
+            "type": "boolean",
+            "description": "The terms and the privacy policy are accepted. Required (true) to accept the invitation of an operator administrator added by Flyviman, whose link carries `terms=1`; ignored otherwise."
           }
         },
         "required": [
@@ -13366,6 +13464,48 @@
           "createdAt"
         ]
       },
+      "CreateOperatorDto": {
+        "type": "object",
+        "properties": {
+          "legalName": {
+            "type": "string",
+            "example": "Coastal Rotors Private Limited"
+          },
+          "tradingName": {
+            "type": "string",
+            "example": "Coastal Rotors"
+          },
+          "registrationNumber": {
+            "type": "string",
+            "description": "The company registration number (CIN).",
+            "example": "U62100MH2015PTC123456"
+          },
+          "taxNumber": {
+            "type": "string",
+            "description": "GSTIN.",
+            "example": "32ABCDE1234F1Z5"
+          },
+          "contactPhone": {
+            "type": "string",
+            "description": "The company phone.",
+            "example": "+914842001234"
+          },
+          "contactName": {
+            "type": "string",
+            "description": "The administrator's name.",
+            "example": "Meera Nair"
+          },
+          "email": {
+            "type": "string",
+            "description": "The administrator's email: the invitation goes there, and it becomes their sign-in."
+          }
+        },
+        "required": [
+          "legalName",
+          "contactName",
+          "email"
+        ]
+      },
       "AdminOperatorDetailDto": {
         "type": "object",
         "properties": {
@@ -13466,6 +13606,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "invitePending": {
+            "type": "boolean",
+            "description": "An administrator was invited by Flyviman (`POST /admin/operators`) and has not accepted yet. The invitation can be sent again with `POST /admin/operators/:id/resend-invite`."
+          },
           "documents": {
             "type": "array",
             "items": {
@@ -13493,6 +13637,7 @@
           "missing",
           "reviewedById",
           "createdAt",
+          "invitePending",
           "documents"
         ]
       },

@@ -338,6 +338,14 @@ const WRITTEN_TEMPLATES: TemplateDefinition[] = [
     subject: 'Rates changed by Flyviman',
     body: 'Flyviman changed {{what}} on {{date}}. Reason: {{reason}}',
   },
+  {
+    // An operator added by Flyviman staff (CR-3 F2): its administrator
+    // chooses a password and accepts the terms through the link.
+    key: 'operator.admin_invitation',
+    channel: 'EMAIL',
+    subject: 'Flyviman has added {{operatorName}}: set up your account',
+    body: 'Flyviman has added {{operatorName}} as an operator and made you its administrator. Choose your password and accept the terms here: {{link}}\nThe link works once and expires in {{hours}} hours. Then complete your company profile and upload your documents; Flyviman reviews them before anything can be booked. If you were not expecting this, you can ignore this email.',
+  },
 ];
 
 /** The written templates and the ones the notification matrix adds (`matrix.ts`). */

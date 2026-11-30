@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable, OnModuleInit } from '@nestjs/common';
 import { AppException } from '../../common/errors/app.exception.js';
 import { uniqueOrNull } from '../../common/errors/unique.js';
-import { Role, UserStatus } from '../../generated/prisma/enums.js';
+import { ConsentType, Role, UserStatus } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CustomersService } from '../customers/customers.service.js';
@@ -200,27 +200,61 @@ export class RegistrationService implements OnModuleInit {
   }
 
   /**
-   * Sets a new password from an emailed link (reset or staff invitation),
-   * then signs the account out everywhere. One transaction, so the change
-   * never happens without its audit record.
+   * Sets a new password from an emailed link (reset or invitation), then
+   * signs the account out everywhere. One transaction, so the change never
+   * happens without its audit record.
+   *
+   * An operator administrator added by Flyviman has accepted nothing yet:
+   * their invitation needs `acceptTerms` and both policies published, each
+   * refused before the link is used, so the link keeps working. The
+   * consents are then recorded for them, from their own request, with the
+   * password.
    */
-  async resetPassword(token: string, password: string): Promise<void> {
+  async resetPassword(
+    token: string,
+    password: string,
+    acceptTerms = false,
+  ): Promise<void> {
     assertAcceptablePassword(password);
     const passwordHash = await hashPassword(password);
-    const record = await this.accountTokens.consume(token);
-    const user = record ? await this.users.findAccount(record.userId) : null;
-    const usable =
-      record &&
-      user &&
-      (record.purpose === 'invitation'
-        ? user.status === UserStatus.PENDING_VERIFICATION
-        : user.status === UserStatus.ACTIVE);
-    if (!usable) {
-      throw new AppException(
+    const invalid = () =>
+      new AppException(
         'AUTH_TOKEN_INVALID',
         'This link is not valid or has expired. Request a new one.',
         HttpStatus.BAD_REQUEST,
       );
+    const peeked = await this.accountTokens.peek(token);
+    const user = peeked ? await this.users.findAccount(peeked.userId) : null;
+    const usable =
+      peeked &&
+      user &&
+      (peeked.purpose === 'invitation'
+        ? user.status === UserStatus.PENDING_VERIFICATION
+        : user.status === UserStatus.ACTIVE);
+    if (!usable) throw invalid();
+
+    const needsTerms =
+      peeked.purpose === 'invitation' &&
+      user.role === Role.OPERATOR_ADMIN &&
+      !(await this.consents.hasAccepted(user.id, ConsentType.TERMS));
+    if (needsTerms) {
+      if (!acceptTerms) {
+        throw new AppException(
+          'VALIDATION_ERROR',
+          'Accept the terms and the privacy policy to continue.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'acceptTerms', issue: 'must be true' }],
+        );
+      }
+      // Before the link is used, so a policy not yet published cannot
+      // cost the invitee their link.
+      await this.consents.assertRegistrationPoliciesPublished();
+    }
+
+    // The link is used here, once: of two requests with it, one gets on.
+    const record = await this.accountTokens.consume(token);
+    if (record?.userId !== peeked.userId || record.purpose !== peeked.purpose) {
+      throw invalid();
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -231,6 +265,7 @@ export class RegistrationService implements OnModuleInit {
         // Receiving the invitation proves ownership of the email address.
         await this.users.markVerified(user.id, 'email', tx);
       }
+      if (needsTerms) await this.consents.recordRegistration(user.id, tx);
       await this.audit.record(
         {
           action:

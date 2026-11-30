@@ -127,11 +127,15 @@ export class AuthController {
   @ApiOperation({
     summary: 'Choose a new password with an emailed link',
     description:
-      'Also used to accept a staff invitation. The link works once, and every existing session is ended.',
+      'Also used to accept a staff invitation. The link works once, and every existing session is ended. An operator administrator added by Flyviman accepts the terms and the privacy policy here: without `acceptTerms: true` the answer is 400 `VALIDATION_ERROR` (field `acceptTerms`) and the link keeps working; with it, both consents are recorded for the invitee with the password.',
   })
   @ApiNoContentResponse()
   async resetPassword(@Body() body: ResetPasswordDto): Promise<void> {
-    await this.registration.resetPassword(body.token, body.password);
+    await this.registration.resetPassword(
+      body.token,
+      body.password,
+      body.acceptTerms === true,
+    );
   }
 
   private async verify(

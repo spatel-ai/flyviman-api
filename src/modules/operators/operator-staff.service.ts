@@ -27,6 +27,7 @@ import {
   parsePermissions,
   type StaffPermissions,
 } from './operator-access.js';
+import { countInvitation } from './invite-limit.js';
 import { OperatorsService } from './operators.service.js';
 
 /** Invitations one operator may send in an hour (D-068). */
@@ -504,18 +505,12 @@ export class OperatorStaffService {
   }
 
   /** At most MAX_INVITES_PER_HOUR invitations per operator per hour. */
-  private async countInvite(operatorId: string): Promise<void> {
-    const hour = Math.floor(Date.now() / 3_600_000);
-    const key = `operator-staff-invites:${operatorId}:${hour}`;
-    const count = await this.redis.incr(key);
-    if (count === 1) await this.redis.expire(key, 3600);
-    if (count > MAX_INVITES_PER_HOUR) {
-      throw new AppException(
-        'RATE_LIMITED',
-        'Too many invitations in the last hour. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+  private countInvite(operatorId: string): Promise<void> {
+    return countInvitation(
+      this.redis,
+      `operator-staff-invites:${operatorId}`,
+      MAX_INVITES_PER_HOUR,
+    );
   }
 
   private record(
