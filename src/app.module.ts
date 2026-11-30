@@ -39,6 +39,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { DocumentsModule } from './modules/documents/documents.module.js';
 import { ContentModule } from './modules/content/content.module.js';
 import { ConfigurationModule } from './modules/configuration/configuration.module.js';
+import { ChatModule } from './modules/chat/chat.module.js';
 import { EnquiriesModule } from './modules/enquiries/enquiries.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
@@ -79,6 +80,7 @@ import { PrivacyModule } from './modules/privacy/privacy.module.js';
     DocumentsModule,
     ContentModule,
     ConfigurationModule,
+    ChatModule,
     EnquiriesModule,
     ReportsModule,
     AuditModule,

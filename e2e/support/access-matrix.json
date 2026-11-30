@@ -129,6 +129,7 @@
   "GET /bookings/:reference/quotes": ["CUSTOMER"],
   "POST /bookings/:reference/revalidate": ["CUSTOMER"],
   "POST /bookings/empty-leg": ["CUSTOMER"],
+  "POST /chat/messages": "public",
   "GET /content/banners": "public",
   "GET /content/faqs": "public",
   "GET /content/offers": "public",

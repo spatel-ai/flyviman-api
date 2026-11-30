@@ -618,4 +618,45 @@ describe('validateEnv', () => {
       expect(env.RAZORPAY_KEY_ID).toBeUndefined();
     });
   });
+
+  describe('assistant', () => {
+    it('defaults to the mock outside production and off in production', () => {
+      expect(validateEnv(valid).ASSISTANT_PROVIDER).toBe('mock');
+      expect(
+        validateEnv({
+          ...valid,
+          NODE_ENV: 'production',
+          ...PAYMENT_SECRETS,
+          ...PROXY_SECRET,
+          OPERATIONS_INBOX_EMAIL: 'ops@flyviman.com',
+        }).ASSISTANT_PROVIDER,
+      ).toBe('off');
+      expect(validateEnv(valid).RATE_LIMIT_CHAT_PER_MINUTE).toBe(10);
+    });
+
+    it('needs a URL and a token for http, and https in production', () => {
+      expect(() =>
+        validateEnv({ ...valid, ASSISTANT_PROVIDER: 'http' }),
+      ).toThrow(/ASSISTANT_URL and ASSISTANT_TOKEN/);
+      const http = {
+        ...valid,
+        ASSISTANT_PROVIDER: 'http',
+        ASSISTANT_TOKEN: 't',
+      };
+      expect(
+        validateEnv({ ...http, ASSISTANT_URL: 'http://localhost:8000' })
+          .ASSISTANT_URL,
+      ).toBe('http://localhost:8000');
+      expect(() =>
+        validateEnv({
+          ...http,
+          NODE_ENV: 'production',
+          ...PAYMENT_SECRETS,
+          ...PROXY_SECRET,
+          OPERATIONS_INBOX_EMAIL: 'ops@flyviman.com',
+          ASSISTANT_URL: 'http://assistant.example.com',
+        }),
+      ).toThrow(/ASSISTANT_URL must use https/);
+    });
+  });
 });

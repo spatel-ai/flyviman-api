@@ -9,6 +9,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUrl,
   Matches,
   Max,
   MaxLength,
@@ -217,6 +218,16 @@ export class EnvironmentVariables {
   @Min(1)
   RATE_LIMIT_SEARCH_PER_MINUTE: number = 20;
 
+  /**
+   * Requests per minute, per caller, on the homepage chat route
+   * (`POST /chat/messages`), which can call a paid assistant service.
+   * Test servers lift it.
+   */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  RATE_LIMIT_CHAT_PER_MINUTE: number = 10;
+
   /** Requests per minute, per address, on every other route. */
   @Type(() => Number)
   @IsInt()
@@ -370,6 +381,29 @@ export class EnvironmentVariables {
    */
   @IsIn(['mock', 'sink', 'smtp'])
   MESSAGING_PROVIDER: string = 'mock';
+
+  /**
+   * Who answers the homepage chat. `mock` answers a few FAQs from fixed
+   * text (development and tests). `http` calls the assistant service at
+   * ASSISTANT_URL. `off` answers every message with a fixed fallback. Unset:
+   * `off` in production, `mock` elsewhere.
+   */
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsIn(['mock', 'http', 'off'])
+  ASSISTANT_PROVIDER?: string;
+
+  /** Base address of the assistant service (`POST {ASSISTANT_URL}/reply`). */
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['http', 'https'] })
+  ASSISTANT_URL?: string;
+
+  /** Sent to the assistant service as a bearer token. Never logged. */
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  ASSISTANT_TOKEN?: string;
 
   // --- Email by SMTP (MESSAGING_PROVIDER=smtp); Gmail with an app password by default ---
 
@@ -596,6 +630,8 @@ export function validateEnv(
   ) {
     validated.WHATSAPP_ENABLED = false;
   }
+  validated.ASSISTANT_PROVIDER ??=
+    validated.NODE_ENV === NodeEnv.Production ? 'off' : 'mock';
   validated.TRUST_PROXY_HOPS ??=
     validated.NODE_ENV === NodeEnv.Production ? 1 : 0;
   const errors = validateSync(validated, { skipMissingProperties: false });
@@ -632,6 +668,24 @@ export function validateEnv(
   ) {
     throw new Error(
       'Invalid environment configuration: MESSAGING_PROVIDER=smtp needs USER_EMAIL and USER_EMAIL_PASSWORD.',
+    );
+  }
+  if (
+    validated.ASSISTANT_PROVIDER === 'http' &&
+    (!validated.ASSISTANT_URL || !validated.ASSISTANT_TOKEN)
+  ) {
+    throw new Error(
+      'Invalid environment configuration: ASSISTANT_PROVIDER=http needs ASSISTANT_URL and ASSISTANT_TOKEN.',
+    );
+  }
+  // The token and every visitor's question travel to this address.
+  if (
+    validated.ASSISTANT_PROVIDER === 'http' &&
+    validated.NODE_ENV === NodeEnv.Production &&
+    !validated.ASSISTANT_URL?.startsWith('https://')
+  ) {
+    throw new Error(
+      'Invalid environment configuration: ASSISTANT_URL must use https in production.',
     );
   }
   // Redirecting would send every customer's codes and links to one inbox.
