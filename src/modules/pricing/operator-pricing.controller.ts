@@ -24,8 +24,10 @@ import {
 import { OperatorPricingService } from './operator-pricing.service.js';
 
 /**
- * An operator administrator's own pricing inputs (M5 slice 2). Staff cannot
- * read or change prices. Every change is versioned and audited.
+ * An operator administrator's own pricing inputs (M5 slice 2). Flyviman's
+ * finance and super administrators reach them through
+ * `admin-operator-pricing.controller.ts`. Every change is versioned and
+ * audited.
  */
 @ApiTags('operator-pricing')
 @ApiCookieAuth()

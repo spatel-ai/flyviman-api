@@ -324,6 +324,20 @@ const WRITTEN_TEMPLATES: TemplateDefinition[] = [
     subject: 'New enquiry {{reference}}: {{topic}}',
     body: 'A new enquiry arrived from the contact page.\nReference: {{reference}}\nTopic: {{topic}}\nReceived: {{receivedAt}}\nName: {{name}}\nEmail: {{email}}\nPhone: {{phone}}\n\n{{message}}',
   },
+  {
+    // Flyviman changed an operator's rates on its behalf (CR-3 F3): when,
+    // why and where to look, never an amount.
+    key: 'operator.rates_changed',
+    channel: 'EMAIL',
+    subject: 'Flyviman changed your rates',
+    body: 'Flyviman changed {{what}} on {{date}}.\nReason: {{reason}}\nSee the rates now in force: {{link}}\nIf this is not what you agreed, contact Flyviman operations.',
+  },
+  {
+    key: 'operator.rates_changed',
+    channel: 'IN_APP',
+    subject: 'Rates changed by Flyviman',
+    body: 'Flyviman changed {{what}} on {{date}}. Reason: {{reason}}',
+  },
 ];
 
 /** The written templates and the ones the notification matrix adds (`matrix.ts`). */

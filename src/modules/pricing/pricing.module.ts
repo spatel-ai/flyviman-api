@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AircraftModule } from '../aircraft/aircraft.module.js';
 import { AuditModule } from '../audit/audit.module.js';
+import { NotificationsModule } from '../notifications/notifications.module.js';
 import { OperatorsModule } from '../operators/operators.module.js';
 import {
   AdminPriceCalculationsController,
@@ -18,7 +19,7 @@ import { PromotionsService } from './promotions.service.js';
 import { PricingReportsService } from './pricing-reports.service.js';
 
 @Module({
-  imports: [OperatorsModule, AircraftModule, AuditModule],
+  imports: [OperatorsModule, AircraftModule, AuditModule, NotificationsModule],
   controllers: [
     OperatorPricingController,
     AdminPricingRulesController,
