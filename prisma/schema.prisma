@@ -383,7 +383,7 @@ model StoredFile {
 
   owner                User                  @relation(fields: [ownerId], references: [id], onDelete: Restrict)
   airAmbulanceDocument AirAmbulanceDocument?
-  contentItems         ContentItem[]
+  contentItem          ContentItem?
 
   @@index([ownerId])
 }
@@ -834,12 +834,13 @@ model ContentItem {
   sortOrder   Int         @default(0)
   publishedAt DateTime?   @db.Timestamptz
   /// OFFER: the marketing image (StoredFile, purpose MARKETING_IMAGE).
-  imageFileId String?     @db.Uuid
+  imageFileId String?     @unique @db.Uuid
   ctaLabel    String?     @db.VarChar(40)
   ctaPath     String?     @db.VarChar(200)
   /// OFFER: the promotion this offer advertises, if any.
   promotionId String?     @db.Uuid
-  /// OFFER: visible window (UTC); null means open-ended.
+  /// OFFER: visible window (UTC); null means open-ended. endsAt after
+  /// startsAt when both are set (CHECK).
   startsAt    DateTime?   @db.Timestamptz
   endsAt      DateTime?   @db.Timestamptz
   createdAt   DateTime    @default(now()) @db.Timestamptz
@@ -850,8 +851,6 @@ model ContentItem {
 
   @@unique([kind, slug])
   @@index([kind, publishedAt, sortOrder])
-  @@index([kind, publishedAt, startsAt, endsAt])
-  @@index([imageFileId])
   @@index([promotionId])
 }
 
