@@ -97,7 +97,7 @@ function setup({
 }
 
 describe('identifierKey', () => {
-  it('compares GSTINs and permit numbers on letters and digits, ignoring case', () => {
+  it('compares GSTINs and registration numbers on letters and digits, ignoring case', () => {
     expect(identifierKey(' nsop/2019-041 ')).toBe('NSOP2019041');
     expect(identifierKey('32abcde1234f1z5')).toBe('32ABCDE1234F1Z5');
   });

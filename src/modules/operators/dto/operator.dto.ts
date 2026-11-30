@@ -146,8 +146,8 @@ export class CreateOperatorDto {
   tradingName?: string;
 
   @ApiPropertyOptional({
-    description: 'Operator permit number.',
-    example: 'NSOP/2019/041',
+    description: 'The company registration number (CIN).',
+    example: 'U62100MH2015PTC123456',
   })
   @IsOptional()
   @Trimmed()

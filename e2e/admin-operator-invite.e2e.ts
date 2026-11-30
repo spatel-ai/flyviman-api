@@ -48,7 +48,7 @@ function operatorBody(overrides: Record<string, unknown> = {}) {
   return {
     legalName: `Coastal Rotors ${randomUUID().slice(0, 8)} Private Limited`,
     tradingName: 'Coastal Rotors',
-    registrationNumber: `NSOP/2019/${randomUUID().slice(0, 8)}`,
+    registrationNumber: `U62100/MH2015/${randomUUID().slice(0, 8)}`,
     taxNumber: uniqueGstin(),
     contactPhone: '+914842001234',
     contactName: 'Meera Nair',
@@ -246,7 +246,7 @@ test.describe('POST /admin/operators', () => {
     await invitee.dispose();
   });
 
-  test('an email, GSTIN or permit number already registered is refused, naming the existing operator', async ({
+  test('an email, GSTIN or registration number already registered is refused, naming the existing operator', async ({
     request,
   }) => {
     await signIn(request, 'ops');
@@ -279,14 +279,14 @@ test.describe('POST /admin/operators', () => {
     });
 
     // Compared without case, spaces or punctuation.
-    const samePermit = operatorBody({
+    const sameRegistration = operatorBody({
       registrationNumber: first.body.registrationNumber
         .replaceAll('/', ' - ')
         .toLowerCase(),
     });
-    const permit = await addOperator(request, samePermit);
-    expect(permit.status()).toBe(409);
-    expect(errorOf(await permit.json())).toMatchObject({
+    const registration = await addOperator(request, sameRegistration);
+    expect(registration.status()).toBe(409);
+    expect(errorOf(await registration.json())).toMatchObject({
       code: 'OPERATOR_ALREADY_EXISTS',
       details: [
         { field: 'registrationNumber', issue: 'is already registered' },
@@ -295,7 +295,7 @@ test.describe('POST /admin/operators', () => {
     });
 
     // None of the refused requests created an account or sent an email.
-    for (const refused of [sameGstin, samePermit]) {
+    for (const refused of [sameGstin, sameRegistration]) {
       expect(
         await withPrisma((prisma) =>
           prisma.user.findUnique({ where: { email: refused.email } }),

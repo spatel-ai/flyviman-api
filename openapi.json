@@ -2083,7 +2083,7 @@
         ]
       },
       "post": {
-        "description": "Creates the operator in `DRAFT`, its administrator (`OPERATOR_ADMIN`, `PENDING_VERIFICATION`, no password) and the membership in one transaction, audited as `operator.create_by_admin` with the caller as actor, then emails the administrator a single-use link valid 72 hours (`/reset-password?token=…&terms=1`). Accepting it sets the password and records the terms and privacy consents for the administrator (`POST /auth/password/reset` with `acceptTerms: true`). The administrator then completes the profile and documents, and the operator is reviewed as after a self-registration. 409 `USER_ALREADY_EXISTS` when the email has an account (with `details` `operatorId` when that account belongs to an operator); 409 `OPERATOR_ALREADY_EXISTS` when another operator has the GSTIN or permit number, compared ignoring case, spaces and punctuation (`details`: the field, and `operatorId`). A repeat with the same `Idempotency-Key` and body returns the first answer.",
+        "description": "Creates the operator in `DRAFT`, its administrator (`OPERATOR_ADMIN`, `PENDING_VERIFICATION`, no password) and the membership in one transaction, audited as `operator.create_by_admin` with the caller as actor, then emails the administrator a single-use link valid 72 hours (`/reset-password?token=…&terms=1`). Accepting it sets the password and records the terms and privacy consents for the administrator (`POST /auth/password/reset` with `acceptTerms: true`). The administrator then completes the profile and documents, and the operator is reviewed as after a self-registration. 409 `USER_ALREADY_EXISTS` when the email has an account (with `details` `operatorId` when that account belongs to an operator); 409 `OPERATOR_ALREADY_EXISTS` when another operator has the GSTIN or registration number, compared ignoring case, spaces and punctuation (`details`: the field, and `operatorId`). A repeat with the same `Idempotency-Key` and body returns the first answer.",
         "operationId": "AdminOperatorsController_create",
         "parameters": [
           {
@@ -12780,8 +12780,8 @@
           },
           "registrationNumber": {
             "type": "string",
-            "description": "Operator permit number.",
-            "example": "NSOP/2019/041"
+            "description": "The company registration number (CIN).",
+            "example": "U62100MH2015PTC123456"
           },
           "taxNumber": {
             "type": "string",

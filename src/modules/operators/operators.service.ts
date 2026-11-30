@@ -147,7 +147,7 @@ const PENDING_ADMINISTRATOR = {
 };
 
 /**
- * A GSTIN or permit number as compared for duplicates: letters and digits
+ * A GSTIN or registration number as compared for duplicates: letters and digits
  * only, upper case; `null` when nothing is left. The SQL in
  * `assertNotRegistered` normalises stored values the same way.
  */
@@ -176,7 +176,7 @@ function operatorRegistered(
     'OPERATOR_ALREADY_EXISTS',
     field === 'taxNumber'
       ? 'An operator with this GSTIN is already registered.'
-      : 'An operator with this permit number is already registered.',
+      : 'An operator with this registration number is already registered.',
     HttpStatus.CONFLICT,
     [
       { field, issue: 'is already registered' },
@@ -316,8 +316,8 @@ export class OperatorsService implements OnModuleInit {
    * membership, in one transaction with its audit record. The invitation
    * follows the commit; its link also asks the administrator to accept the
    * terms, which the member of staff who added them cannot do for them. An
-   * email already in use, or a GSTIN or permit number another operator has,
-   * is refused (409) with that operator's id when there is one.
+   * email already in use, or a GSTIN or registration number another
+   * operator has, is refused (409) with that operator's id when there is one.
    */
   async createByAdmin(
     actor: AuthUser,
@@ -425,9 +425,9 @@ export class OperatorsService implements OnModuleInit {
   }
 
   /**
-   * Refuses an email that already has an account, and a GSTIN or permit
-   * number another operator already has, compared without case, spaces or
-   * punctuation (stored values are kept as typed).
+   * Refuses an email that already has an account, and a GSTIN or
+   * registration number another operator already has, compared without
+   * case, spaces or punctuation (stored values are kept as typed).
    */
   private async assertNotRegistered(
     tx: Prisma.TransactionClient,
@@ -450,11 +450,11 @@ export class OperatorsService implements OnModuleInit {
         ORDER BY "createdAt", id LIMIT 1`;
       if (row) throw operatorRegistered('taxNumber', row.id);
     }
-    const permit = identifierKey(input.registrationNumber);
-    if (permit) {
+    const registration = identifierKey(input.registrationNumber);
+    if (registration) {
       const [row] = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM "Operator"
-        WHERE upper(regexp_replace("registrationNumber", '[^A-Za-z0-9]', '', 'g')) = ${permit}
+        WHERE upper(regexp_replace("registrationNumber", '[^A-Za-z0-9]', '', 'g')) = ${registration}
         ORDER BY "createdAt", id LIMIT 1`;
       if (row) throw operatorRegistered('registrationNumber', row.id);
     }
